@@ -56199,32 +56199,6 @@
         ]
       }
     },
-    "/v1/ask-feather/workflows": {
-      "get": {
-        "tags": [
-          "ask-feather"
-        ],
-        "summary": "Get Workflows",
-        "operationId": "get_workflows_v1_ask_feather_workflows_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/src__ask_feather__schemas__WorkflowListResponse"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "APIKeyHeader": []
-          }
-        ]
-      }
-    },
     "/v1/ask-feather/sessions": {
       "post": {
         "tags": [

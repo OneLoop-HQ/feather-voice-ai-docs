@@ -55,7 +55,7 @@ curl -X POST "https://api.featherhq.com/v1/campaigns/$CAMPAIGN_ID/activate" \
   -H "x-api-key: $FEATHER_API_KEY"
 ```
 
-A `422 CAMPAIGN_NOT_READY` response means the campaign cannot launch. Read `blockers` and `warnings` with `GET /v1/campaigns/{campaign_id}/readiness`. To check a new definition before saving it, send the same create body to `POST /v1/campaigns/definition:readiness`. To launch exactly the version you reviewed, send its `definition_generation` as `expected_generation`; a stale value returns `409`.
+A `422 CAMPAIGN_NOT_READY` response means the campaign cannot launch. Read `blockers` and `warnings` with `GET /v1/campaigns/{campaign_id}/readiness`. To check a new definition before saving it, send the same create body to `POST /v1/campaigns/definition:readiness`. To launch exactly the version you reviewed, send its `definition_generation` as `expected_generation` in the JSON body, for example `-H "Content-Type: application/json" -d '{"expected_generation": 3}'`. A stale value returns `409`.
 
 ### 3. Enroll a contact
 

@@ -54,4 +54,4 @@
   Do not write prose for anything hidden there.
 - Do not document Teams, KB access control or classification, or approvals and handoffs for new conversations: they were removed or are hidden.
 - Public browser-side endpoints (the webchat public loader/session/turn dispatcher, mock public dispatcher) are not part of the API-key surface — describe them conceptually only, don't document them as callable API endpoints.
-- Use the sandbox base URL in examples; never include real API keys, org IDs, or secrets.
+- Use the production base URL in examples; never include real API keys, org IDs, or secrets.

@@ -71,6 +71,8 @@ HIDE_OPERATIONS = {
     ("GET", "/v1/assistants/{agent_id}/revisions/{revision_id}/graph"),
     ("PUT", "/v1/assistants/{agent_id}/revisions/{revision_id}/graph"),
     ("POST", "/v1/assistants/{agent_id}/revisions/{revision_id}/graph/ops"),
+    # Ask Feather's built-in task list; its path suggests product workflows.
+    ("GET", "/v1/ask-feather/workflows"),
 }
 
 # Any path containing one of these fragments is operational/internal infra.
