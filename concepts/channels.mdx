@@ -1,72 +1,29 @@
 ---
-title: "Channels: One Session Model Across Every Medium"
-sidebarTitle: "Channels"
-description: "Chat, SMS, voice, and email all map to the same Feather conversation. Learn how channel, surface, and identity fit together."
+title: "Channels"
+description: "Choose the entry point for a phone call, browser call, chat, text message, or email thread."
 ---
 
-Feather runs every customer interaction through the same [conversation](/concepts/conversations) model, regardless of how the customer reaches you. A conversation is classified by a few server-assigned facts that together describe where and how it runs.
+Feather assigns each [conversation](/concepts/conversations) a `channel` (the medium) and a `surface` (the entry point). A voice conversation can start on a phone line or in a browser. A chat sent with an API key always has `channel: "chat"` and `surface: "direct_api"`. You don't set either field in the create request.
 
-## How a conversation is classified
+## Choose an entry point
 
-| Attribute | Values | Meaning |
-|---|---|---|
-| `channel` | `chat`, `sms`, `voice`, `email` | The medium |
-| `surface` | `webchat_widget`, `direct_api`, `mcp`, `dashboard`, `simulation`, `phone_line`, `mailbox` | Where the session physically runs |
+| Interaction | How it starts |
+|---|---|
+| [Phone call](/guides/voice-calls) | An inbound call reaches an agent bound to a number. To dial out, use `POST /v1/voice/outbound`. Phone calls use the `voice` channel and `phone_line` surface. |
+| [Browser voice call](/guides/voice-calls) | `POST /v1/voice/web-call` creates a `test` voice session and returns a LiveKit token. It does not dial a phone number. |
+| [API chat](/guides/run-a-conversation) | `POST /v1/conversations` gets or creates a chat. The [webchat widget](/guides/webchat-widget) starts its own chat on the `webchat_widget` surface. |
+| [SMS](/guides/sms-channel) | An inbound text arrives on an SMS-bound number, or you send a text with `POST /v1/sms/send`. SMS uses the `phone_line` surface. |
+| [Email](/guides/email-channel) | An inbound email starts or continues a `mailbox` thread. The agent drafts a reply; the send policy determines whether it goes out automatically. |
 
-You don't set `channel` or `surface` directly — Feather assigns them based on how the conversation is created. Creating one over the API (`POST /v1/conversations`) always yields a `chat` conversation on the `direct_api` surface.
+The full set of `surface` values is `phone_line`, `webchat_widget`, `direct_api`, `mailbox`, `dashboard`, `mcp`, and `simulation`. Use `channel` to compare conversations across media; use `surface` to distinguish entry points within a channel.
 
----
+## Bind a phone number
 
-## Where each channel is created
+`POST /v1/communication/phone-numbers/{phone_number_id}/channels` binds an `agent_id` to a number for one `channel_type`: `inbound_call`, `outbound_call`, or `sms`. A voice binding alone does not enable SMS. If an agent has several outbound numbers, set the default for campaign calls with `PUT /v1/communication/outbound-numbers/{channel_id}/default`. Use the binding ID, not the phone number ID. `DELETE /v1/communication/outbound-numbers/{channel_id}/default` clears that choice.
 
-Each channel has its own entry point, but they all produce the same conversation object with the same turns, transcript, analytics, and HITL behavior.
-
-<CardGroup cols={2}>
-  <Card title="Chat" icon="comments" href="/guides/run-a-conversation">
-    Created with `POST /v1/conversations`. Powers your own app (surface `direct_api`) and the embeddable webchat widget (surface `webchat_widget`).
-  </Card>
-  <Card title="SMS" icon="mobile" href="/guides/sms-channel">
-    Outbound via `POST /v1/sms/send`; inbound arrives on your Twilio number. Each number maps to a conversation per end user.
-  </Card>
-  <Card title="Voice" icon="phone" href="/guides/voice-calls">
-    Created by inbound calls to a bound number or by `POST /v1/voice/outbound` — over the phone (SIP) or in the browser (web).
-  </Card>
-  <Card title="Email" icon="envelope" href="/guides/email-channel">
-    Inbound mail creates or continues a thread on the `mailbox` surface; replies go out from your connected mailbox.
-  </Card>
-</CardGroup>
-
----
+- For a SIP phone system, [Voice calls](/guides/voice-calls) covers connection details and trunk listing.
+- For call lines, pacing, and do-not-contact rules, see [Outbound calling controls](/guides/outbound-calling-controls). A phone number's do-not-contact block applies to both outbound calls and SMS.
 
 ## Identity across channels
 
-Every conversation resolves to an `end_user_id`. How that happens depends on what you provide at creation:
-
-- **`end_user_id`** — reference a known end user directly.
-- **`org_external_end_user_id`** — pass your own stable identifier (a customer ID, or a persisted anonymous browser token). Feather get-or-creates an end user and, when possible, **bridges** it to the same person's existing email or phone identity.
-- **Nothing** — Feather resolves the authenticated caller as the end user.
-
-Because a phone number, an email address, and your own customer ID can all resolve to the same end user, an assistant gets a unified view of that person across channels — a customer who texts today and emails next week shares one history and one memory.
-
-### Thread keys
-
-Within a channel, `external_id` distinguishes concurrent threads for the same user. Reusing a value resumes that thread; a new value opens another. `external_id` is unique per organization, which also makes conversation creation idempotent under retries.
-
-<Note>
-  For anonymous webchat visitors, send a **stable per-visitor token** in
-  `org_external_end_user_id`. A new value on every page load creates a new
-  identity and loses history and memory.
-</Note>
-
----
-
-## Next steps
-
-<CardGroup cols={2}>
-  <Card title="Conversations" icon="comment-dots" href="/concepts/conversations">
-    The full conversation object, status lifecycle, and turn model.
-  </Card>
-  <Card title="Embed the webchat widget" icon="window-maximize" href="/guides/webchat-widget">
-    Drop a Feather assistant onto your website with the embeddable widget.
-  </Card>
-</CardGroup>
+When creating a customer chat with an API key, send exactly one of `end_user_id` (a known Feather end user) or `org_external_end_user_id` (your stable customer or visitor ID). If a phone or email identity is linked to that same end user, the conversations share an `end_user_id`, not a transcript. [Memory](/concepts/memory) can carry facts between those conversations when enabled.

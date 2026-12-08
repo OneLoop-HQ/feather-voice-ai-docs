@@ -1,279 +1,167 @@
 ---
-title: "Build Voice Assistants: Inbound and Outbound Calls"
-sidebarTitle: "Voice Calls"
-description: "Configure a voice pipeline, set an audio-recording policy, connect a phone number, and handle inbound and outbound calls — including warm transfer."
+title: "Voice calls"
+description: "Connect a number to an agent, place a phone or browser call, configure its voice, and follow up on transfers."
 ---
 
-Feather's voice layer lets you deploy AI assistants that speak and listen over real phone lines or directly in the browser. From a quick browser call to a production line with warm transfer to your support team, the same assistant configuration powers it all. Voice conversations are fully transcribed, evaluated, and stored alongside your text conversations.
+For a browser test, you need an agent but no phone number or carrier account. For a phone call, you also need an active voice-capable number and a channel binding that tells Feather which agent can use it. For scheduled outreach to a list of contacts, use [outbound campaigns](/guides/outbound-campaigns).
 
-## Prerequisites
+## Test in a browser
 
-<Note>
-  Voice features require a connected **Twilio integration** to provision phone
-  numbers and place calls. Follow the [Connect an Integration](/guides/connect-an-integration)
-  guide to set up Twilio first. You'll also need at least one registered phone
-  number (covered below).
-</Note>
-
----
-
-## Choose a voice
-
-Browse the available voices and audition them with their preview URLs:
+From your server, call `POST /v1/voice/web-call`:
 
 ```bash
-curl "https://api-sandbox.featherhq.com/v1/voice/voices" \
-  -H "x-api-key: <your_api_key>"
+curl -X POST https://api.featherhq.com/v1/voice/web-call \
+  -H "x-api-key: $FEATHER_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"agent_id":"cc59988d-800f-434b-80c1-e7d211535fac"}'
 ```
 
-Voices come from **ElevenLabs** and **Inworld**. List the available synthesis and transcription models with `GET /v1/voice/tts-models` and `GET /v1/voice/stt-models`. Once you've chosen a `voice_id`, create a pipeline config.
+Feather creates a test conversation and returns `livekit_url`, a five-minute `access_token`, and `session_id`. Pass the URL and token to the browser, never your API key. Connect with `livekit-client`, play incoming audio, and enable the microphone as shown in the [quickstart](/quickstart). Mint a new token for every call.
 
----
+The default is the agent's active revision. To test a draft, send `assistant_revision_id`. With an API key, omit `test_features.identity_resolution` or leave it `false`; enabling it returns `422`.
 
-## Create a voice pipeline config
+## Connect a phone number
 
-A voice pipeline config controls how your assistant sounds — which voice it uses, the STT engine, language, and the opening greeting. Attach it to exactly one owner: an assistant (`agent_id`), a `team_id`, or a `persona_id`.
-
-<CodeGroup>
-```bash cURL
-curl -X POST https://api-sandbox.featherhq.com/v1/voice/configs \
-  -H "x-api-key: <your_api_key>" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "voice_id": "<voice_uuid>",
-    "agent_id": "<agent_id>",
-    "stt_provider": "deepgram",
-    "language": "en",
-    "first_speaker": "agent",
-    "mode": "static",
-    "text": "Hello, thanks for calling. How can I help you today?"
-  }'
-```
-</CodeGroup>
-
-```json Response
-{
-  "id": "vconf_01hxbz9k2mr4pn3q7wes",
-  "voice_id": "<voice_uuid>",
-  "agent_id": "<agent_id>",
-  "stt_provider": "deepgram",
-  "language": "en",
-  "first_speaking_config": {
-    "first_speaker": "agent",
-    "mode": "static",
-    "text": "Hello, thanks for calling. How can I help you today?",
-    "interruptible": true,
-    "ai_disclosure_text": null
-  },
-  "created_at": "2026-09-01T10:00:00Z"
-}
-```
-
-| Field | Description |
-|---|---|
-| `voice_id` | The voice to synthesize with (required) |
-| `stt_provider` | Speech-to-text engine: `inworld` (default), `deepgram`, or `elevenlabs` |
-| `first_speaker` | `"agent"` to have the assistant speak first; `"user"` to wait for the caller |
-| `mode` | `"static"` uses the fixed `text` greeting; `"dynamic"` lets the assistant generate its opener |
-
-The greeting fields (`first_speaker`, `mode`, `text`) are returned nested under `first_speaking_config` — they live on the assistant's revision. For a reusable config you can share across assistants, use `/v1/voice/saved-configs` and link it with `PUT /v1/voice/assistants/{agent_id}/voice-config-source`.
-
----
-
-## Tune call behavior
-
-Interruptions, silence handling, voicemail detection, DTMF, and background audio are configured on **call-settings**, separate from the pipeline config. Each owner has its own call-settings resource:
-
-- `GET`/`PATCH /v1/assistants/{agent_id}/revisions/{revision_id}/call-settings`
-- `GET`/`PATCH /v1/teams/{team_id}/call-settings`
-- `GET`/`PATCH /v1/personas/{persona_id}/call-settings`
+**Twilio:** To register a number you already own, [connect your Twilio account](/guides/connect-an-integration) and call `POST /v1/communication/phone-numbers`:
 
 ```bash
-curl -X PATCH \
-  https://api-sandbox.featherhq.com/v1/assistants/<agent_id>/revisions/<revision_id>/call-settings \
-  -H "x-api-key: <your_api_key>" \
-  -H "Content-Type: application/json" \
+curl -X POST https://api.featherhq.com/v1/communication/phone-numbers \
+  -H "x-api-key: $FEATHER_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"phone_e164":"+12125550100","vendor":"twilio","vendor_mode":"byo","capabilities":["voice"],"integration_connection_id":"18eb348a-6641-41a9-ad42-4416d226d7e5"}'
+```
+
+Use the ID of the connection that owns the number. To use an existing number, read `GET /v1/communication/phone-numbers` and select one with `status: "active"` and the `voice` capability. Save its `id` as `PHONE_NUMBER_ID`.
+
+**Bring your own SIP system:** `GET /v1/communication/sip-connection-info` returns Feather's `sip_uri`, `ip_addresses`, signaling ports (`sip_port`, `sip_tls_port`), and `rtp_port_range`. Give these to your telephony administrator. `GET /v1/communication/sip-trunks` lists your organization's trunks. Contact Feather to create a trunk or register a `sip_trunk` number. SIP trunk numbers are voice-only; registration of platform-managed numbers also requires Feather staff.
+
+### Route inbound calls
+
+Use `POST /v1/communication/phone-numbers/{phone_number_id}/channels` to bind the number to an active agent. Replace the example UUID with your agent's ID.
+
+```bash
+curl -X POST "https://api.featherhq.com/v1/communication/phone-numbers/$PHONE_NUMBER_ID/channels" \
+  -H "x-api-key: $FEATHER_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"channel_type":"inbound_call","agent_id":"cc59988d-800f-434b-80c1-e7d211535fac"}'
+```
+
+Call the number to reach the agent. To use it for outbound calls as well, make a second binding request with `channel_type: "outbound_call"`. `GET /v1/communication/phone-numbers/{phone_number_id}/channels` lists bindings; `PUT /v1/communication/phone-numbers/{phone_number_id}/channels/{channel_type}` replaces the entire binding set for that channel. For an agent with several outbound numbers, choose its campaign default with `PUT /v1/communication/outbound-numbers/{channel_id}/default`.
+
+## Place a direct outbound call
+
+Send an E.164 destination you have permission to call and the ID of your outbound-enabled number. If you specify `agent_id`, that agent must have an outbound binding on the number. If you omit it, Feather picks from the number's bound agents.
+
+```bash
+curl -X POST https://api.featherhq.com/v1/voice/outbound \
+  -H "x-api-key: $FEATHER_API_KEY" -H 'Content-Type: application/json' \
   -d '{
-    "interruptions_enabled": true,
-    "silence_timeout_ms": 8000,
-    "voicemail_detection_mode": "leave_message",
-    "voicemail_message": "Hi, this is a courtesy call from Acme — we will try again later.",
-    "recording_enabled": true
+    "from_phone_number_id":"0966fabb-f660-4e92-94ba-6ea84c8306ff",
+    "to_phone_number":"+12125550123",
+    "agent_id":"cc59988d-800f-434b-80c1-e7d211535fac",
+    "idempotency_key":"reminder-42-first-call"
   }'
 ```
 
-Notable fields: `interruptions_enabled` (and thresholds like `interruption_min_words`), `silence_timeout_ms` / `silence_reminder_count`, `voicemail_detection_mode` (`off` or `leave_message`), `dtmf_enabled`, `background_audio_preset`, `recording_enabled`, and `transcription_storage_enabled`.
+By default Feather queues the call. A `202` means accepted, not connected. Example response (shortened):
 
----
-
-## Audio recording and privacy
-
-Whether call **audio** is retained — and in what form — is an organization-wide setting on the privacy config, distinct from the per-assistant `recording_enabled` capture toggle. Set it with `PUT /v1/privacy/config`:
-
-```bash
-curl -X PUT https://api-sandbox.featherhq.com/v1/privacy/config \
-  -H "x-api-key: <your_api_key>" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "audio_retention_policy": "redacted",
-    "audio_redaction_fill": "tone_1khz",
-    "pii_scrubbing_enabled": true
-  }'
-```
-
-| `audio_retention_policy` | Behavior |
-|---|---|
-| `no_audio` | No recording is captured or stored. Playback is unavailable. |
-| `raw` | Full audio is stored and playable after the call finalizes. |
-| `redacted` | Audio is stored with PII spans muted (filled with silence or a 1 kHz tone). Playback is blocked until the redaction pass succeeds. |
-
-<Warning>
-  `redacted` requires PII scrubbing to be enabled with at least one detector —
-  Feather rejects the config otherwise. The policy is pinned at capture time, so
-  changing it later does not retroactively expose or redact existing recordings.
-</Warning>
-
-Fetch a time-limited playback URL for a stored recording with `GET /v1/voice/recordings/{recording_id}/playback-url`. See [Privacy & Data Protection](/concepts/privacy) for the full PII and retention model.
-
----
-
-## Register a phone number
-
-To receive or place calls on a real number, register it with Feather and bind it to an assistant.
-
-<Steps>
-  <Step title="Register the phone number">
-    ```bash
-    curl -X POST https://api-sandbox.featherhq.com/v1/communication/phone-numbers \
-      -H "x-api-key: <your_api_key>" \
-      -H "Content-Type: application/json" \
-      -d '{
-        "phone_e164": "+15555550100",
-        "vendor": "twilio",
-        "vendor_mode": "byo",
-        "capabilities": ["voice", "sms"]
-      }'
-    ```
-
-    `vendor_mode: "byo"` means Bring Your Own — the number is already provisioned in your Twilio account. The response returns the phone number `id` with `status: "active"`.
-  </Step>
-
-  <Step title="Bind an assistant to the number">
-    Create an inbound channel so calls to this number route to your assistant automatically.
-
-    ```bash
-    curl -X POST \
-      "https://api-sandbox.featherhq.com/v1/communication/phone-numbers/<phone_number_id>/channels" \
-      -H "x-api-key: <your_api_key>" \
-      -H "Content-Type: application/json" \
-      -d '{ "channel_type": "inbound_call", "agent_id": "<agent_id>" }'
-    ```
-
-    Your number now routes directly to the assistant. Call it to test.
-  </Step>
-</Steps>
-
----
-
-## Place an outbound call
-
-Programmatically dial a customer from a registered number.
-
-```bash
-curl -X POST https://api-sandbox.featherhq.com/v1/voice/outbound \
-  -H "x-api-key: <your_api_key>" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "from_phone_number_id": "<phone_number_id>",
-    "to_phone_number": "+15555550123",
-    "agent_id": "<agent_id>"
-  }'
-```
-
-```json Response
+```json
 {
   "queued": true,
-  "room_name": "feather-room-0hxc3n4mr7qp5s9ydfh",
-  "dispatch_id": "disp_01hxc3n4mr7qp5s9ydfh",
-  "session_id": "ses_01hxc3p5nr8qr6t0zegj"
+  "room_name": null,
+  "dispatch_id": null,
+  "agent_name": "Payment reminders",
+  "session_id": "843ebbee-9684-40e0-8b6f-4e736b3857ac",
+  "agent_revision_id": "fbe91d15-696d-4a50-9d88-287e2b679e1b",
+  "revision_source": "active_fallback"
 }
 ```
 
-Use the `session_id` to look up the transcript and evaluation results after the call ends. You can pause, resume, or cancel outbound dispatch with `POST /v1/voice/outbound/pause` · `/resume` · `/cancel`, and restrict calling to business hours with `GET`/`PUT /v1/voice/call-window`.
+- Use the same `idempotency_key` when retrying a still-queued request. Look up the call with `GET /v1/conversations/{session_id}`.
+- `context_variables` supplies values for declared inputs. To pin a published revision for a live call, send `agent_revision_id` alongside `agent_id`. The response reports the selected `agent_revision_id`, `agent_revision_name`, and `revision_source`.
+- `instant: true` requests immediate dispatch without waiting for calling hours. Use it for an authorized test number. `override_pause` works only with `instant: true` and requires `communication:manage`; `expires_in_seconds` sets how long a queued call may wait. See [outbound calling controls](/guides/outbound-calling-controls) for capacity, queue controls, holidays, and DNC.
 
----
+## Choose a voice and greeting
 
-## Start a web call (browser testing)
+New agents start with a default ElevenLabs voice. `GET /v1/voice/voices` lists available voices and their `preview_url` when available. Use `GET /v1/voice/tts-models` and `GET /v1/voice/stt-models` for synthesis and transcription models. Feather pairs the transcription engine with the voice; changing it independently requires Feather staff.
 
-Test your voice assistant in a browser without a phone number. Feather creates a LiveKit room and returns credentials for the LiveKit client SDK.
+Read `GET /v1/voice/assistants/{agent_id}/voice-config` to find the effective config and whether its `source` is `inline` or `saved`. For an inline config, set `CONFIG_ID` to its `id` and update the greeting:
 
 ```bash
-curl -X POST https://api-sandbox.featherhq.com/v1/voice/web-call \
-  -H "x-api-key: <your_api_key>" \
-  -H "Content-Type: application/json" \
-  -d '{ "agent_id": "<agent_id>" }'
+curl -X PATCH "https://api.featherhq.com/v1/voice/configs/$CONFIG_ID" \
+  -H "x-api-key: $FEATHER_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"first_speaker":"agent","mode":"static","text":"Thanks for calling. How can I help?"}'
 ```
 
-```json Response
+If there is no config, create one with `POST /v1/voice/configs`, a `voice_id`, and exactly one owner (`agent_id` or `persona_id`). `first_speaker: "user"` waits for the caller. For an agent who speaks first, `mode: "static"` uses `text`; `"dynamic"` uses `instructions` for the opener. Reads return the greeting under `first_speaking_config`. For example, the response to the greeting update above includes these fields (shortened):
+
+```json
 {
-  "livekit_url": "wss://feather.livekit.cloud",
-  "access_token": "eyJhbGciOiJIUzI1NiJ9...",
-  "room_name": "feather-room-0hxc3n4mr7qp5s9ydfh",
-  "session_id": "ses_01hxc3p5nr8qr6t0zegj"
+  "id": "d91231da-fe7a-4010-b5ba-e436981468f3",
+  "agent_id": "cc59988d-800f-434b-80c1-e7d211535fac",
+  "first_speaking_config": {
+    "first_speaker": "agent", "mode": "static", "text": "Thanks for calling. How can I help?"
+  },
+  "warnings": []
 }
 ```
 
-Connect from your frontend:
+You can also set `tts_speed`, `pronunciation_overrides`, `noise_cancellation_provider` (`rnnoise` or `dtln`), `multilingual_enabled`, and `multilingual_languages`. Read `effective_stt_model`, `effective_tts_model`, and `warnings` to check what Feather will use. To share a configuration, create it with `POST /v1/voice/saved-configs` and select its `saved_config_id` with `PUT /v1/voice/assistants/{agent_id}/voice-config-source`. Check `linked_agents` before editing a shared config. To change just one agent, first make an inline copy with `POST /v1/voice/assistants/{agent_id}/voice-config/detach`.
 
-```typescript
-import { Room } from "livekit-client";
+### Fast Mode and model tier
 
-const room = new Room();
-await room.connect("<livekit_url>", "<access_token>");
-await room.localParticipant.setMicrophoneEnabled(true); // start speaking
+Fast Mode is on by default for new agents. It requests priority processing for voice responses on supported OpenAI models, not on fallback providers. Send `{"enabled":false}` to `PUT /v1/assistants/{agent_id}/voice-fast-mode` to turn it off starting with the next voice call. Check [billing rates](/guides/billing) when choosing a mode.
+
+`model_tier` is a separate revision setting. `GET /v1/model-router/tiers` lists the options: `low`, `medium` (default), `high`, and `extra_high`. Set `model_tier` with `PATCH /v1/assistants/{agent_id}/revisions/{revision_id}`. See [agent revisions](/concepts/agents) for cloning, archiving, restoring, and checking campaign impact before a release.
+
+### Call settings and recordings
+
+Read or PATCH `/v1/assistants/{agent_id}/revisions/{revision_id}/call-settings` for an agent revision, or `/v1/personas/{persona_id}/call-settings` for a persona.
+
+| To change | Settings |
+| --- | --- |
+| Interruptions and silence | `interruptions_enabled`, `interruption_min_words`, `first_turn_silence_timeout_ms`, `silence_timeout_ms`, `silence_reminder_mode` (`static` or `auto`), `silence_end_action` (`hangup_immediate` or `speak_then_hangup`) |
+| Duration and voicemail | `max_call_duration_ms`, `voicemail_detection_mode` (`off` or `leave_message`), `voicemail_message` |
+| Keypad or background audio | `dtmf_enabled`, `dtmf_termination_digit`, `background_audio_enabled`, `background_audio_preset` (for example, `office` or `cafe`) |
+
+`recording_enabled` controls capture. The organization's `audio_retention_policy` on `PUT /v1/privacy/config` controls what you can retrieve. `no_audio` keeps no recording; `raw` keeps the original; `redacted` makes playback available only after successful redaction. Redacted audio requires PII scrubbing with an effective detector. Read [privacy and retention](/concepts/privacy) before enabling capture.
+
+Use `GET /v1/voice/recordings/{recording_id}/playback-url` for a short-lived playback link. For a cold-archived conversation, first list its retained recordings with `GET /v1/voice/sessions/{conversation_id}/archived-recordings`.
+
+## Personalize the call
+
+**Speak a saved line:** Configure a named line in `platform_tools.speak` and mention `@platform:speak` in the revision's `persona` or `system_prompt`. For example, save the text of a required notice rather than asking the agent to paraphrase it. The voice-only tool needs at least one saved line or `allow_agent_text` enabled. See [how mentions activate tools](/concepts/agents#activate-tools-and-knowledge-bases).
+
+**Look up context before the greeting:** Set the revision's `pre_call_webhook` to reference a customer API tool. Map response fields to declared, seedable context variables. Feather attempts the lookup once per conversation before the first turn on outbound phone calls, browser voice tests, and voice simulations, never on inbound calls. A slow or failed lookup does not block the call. Write an opener that still works without the result.
+
+**Use phone numbers from the call:** `{{feather.customer_phone}}` is the customer's E.164 number; `{{feather.customer_phone_digits}}` is its last ten digits; `{{feather.business_phone}}` is the number the customer called or that you dialed from. Feather fills these on voice and SMS when the conversation has a phone leg, not on browser calls. An API tool that requires a missing built-in will not dispatch. Read `GET /v1/assistants/builtin-variables/catalog` for the catalog.
+
+## Transfer a caller
+
+A cold transfer sends the caller directly to a destination. A warm transfer puts the caller on hold while Feather briefs a supervisor. If the supervisor accepts, Feather connects the two parties.
+
+1. For a warm transfer, import a dedicated Twilio bridge number with `POST /v1/identity/org/bridge-numbers`. Send its `twilio_number_sid` and, if needed to select the owning connected account, `integration_connection_id`. This bridge is separate from the number your callers dial.
+2. Configure the agent revision's `platform_tools.transfer_call` with at least one valid destination. Each target has a routing condition in `when_to_use` and a `mode` (`warm` or `cold`). A target can use a fixed E.164 destination or a destination resolved by an API tool. For example, add this entry to the tool's `targets` list:
+
+   ```json
+   {
+     "label": "Billing",
+     "destination": "+12125550101",
+     "when_to_use": "The caller asks to speak to a billing specialist.",
+     "mode": "warm"
+   }
+   ```
+
+3. Mention `@platform:transfer_call` in the revision's `persona` or `system_prompt`. Saving destination settings alone does not activate the tool.
+
+For immediate forwarding without speaking to an agent, set `transfer_immediately_on_inbound: true` and an E.164 `immediate_transfer_destination` in the revision's call settings. This is a cold transfer for inbound phone calls only. It skips the AI greeting and does not record audio.
+
+### Follow up on a failed warm transfer
+
+`GET /v1/hitl/failed-transfers` lists failed attempts with `conversation_id`, `failure_reason`, and `fallback_mode`. Use the conversation ID to inspect what the supervisor heard and whether they accepted:
+
+```bash
+curl "https://api.featherhq.com/v1/voice/warm-transfer/$CONVERSATION_ID/transfer-detail" \
+  -H "x-api-key: $FEATHER_API_KEY"
 ```
 
----
+The response includes `status`, `failure_reason`, `consult_transcript`, and `consult_recording` with its playback status. A missing recording does not mean no transfer was attempted.
 
-## Warm call transfer
-
-A **warm transfer** puts the customer on a brief hold, dials a human supervisor in the background, briefs them, and then bridges the two together — so the operator is never caught off guard.
-
-<Steps>
-  <Step title="Register a bridge number">
-    Bridge numbers are the dedicated lines Feather uses to conference the two parties. Import one at the org level using its Twilio SID.
-
-    ```bash
-    curl -X POST https://api-sandbox.featherhq.com/v1/identity/org/bridge-numbers \
-      -H "x-api-key: <your_api_key>" \
-      -H "Content-Type: application/json" \
-      -d '{ "twilio_number_sid": "<PN...>", "integration_connection_id": "<conn_id>" }'
-    ```
-  </Step>
-
-  <Step title="Define a transfer destination">
-    Configure the destination as a `call_transfer` tool (`POST /v1/tools` with `tool_type: "call_transfer"`) with a static E.164 `destination` or a dynamic destination resolved from an API tool. Attach it to your assistant revision like any other tool.
-  </Step>
-
-  <Step title="Let the assistant transfer in-call">
-    When a transfer is warranted, the assistant triggers it in-call via the `transfer_call` platform tool or a workflow handoff node. In warm mode, Feather holds the caller, dials the supervisor on the bridge line, plays an AI briefing they can accept or decline, and then conferences both parties. Inspect what happened with `GET /v1/voice/warm-transfer/{conversation_id}/transfer-detail`.
-  </Step>
-</Steps>
-
-<Note>
-  If the supervisor leg never connects, the attempt lands in the failed-transfer
-  inbox (`GET /v1/hitl/failed-transfers`) so you can follow up.
-</Note>
-
----
-
-## Next steps
-
-<CardGroup cols={2}>
-  <Card title="Privacy & data protection" icon="shield-halved" href="/concepts/privacy">
-    Configure PII scrubbing, audio-retention policies, and data retention.
-  </Card>
-  <Card title="Voice API reference" icon="code" href="/api-reference/voice/list-voices">
-    Full reference for voice config, calling, recordings, and warm transfer.
-  </Card>
-</CardGroup>
+[Voice API reference](/api-reference/voice/list-voices) · [Post-call extraction](/guides/post-call-extraction)

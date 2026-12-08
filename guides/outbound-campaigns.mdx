@@ -1,0 +1,124 @@
+---
+title: "Outbound campaigns"
+description: "Launch a payment reminder campaign, enroll contacts, and read the outcome of each call."
+---
+
+A campaign calls contacts through an ordered set of steps. Each step specifies which agent calls, when to call, and which outcomes should trigger a retry or the next step. An enrollment tracks one contact through that campaign. To place a single call without a cadence, use [voice calls](/guides/voice-calls).
+
+## Launch a payment reminder campaign
+
+Use an active agent created from the `payment-reminders` template. The template has four call inputs: `borrower_first_name`, `amount_due`, `due_date`, and `days_past_due`. All four are strings. These are per-contact values, not the company details you supply when you [instantiate a template](/concepts/agents).
+
+Before launch, bind the agent to an active voice number with `POST /v1/communication/phone-numbers/{phone_number_id}/channels`, using `channel_type: "outbound_call"` and the agent's `agent_id`. If the agent has one outbound binding, Feather uses that number. If it has several, select the binding with `PUT /v1/communication/outbound-numbers/{channel_id}/default`.
+
+### 1. Create the draft
+
+Replace the example `agent_id` with yours. This campaign calls on weekdays and tries once more, one day later, if nobody answers, subject to calling hours. Each mapping sends one campaign field to a declared input on the step's agent.
+
+```bash
+curl -X POST https://api.featherhq.com/v1/campaigns \
+  -H "x-api-key: $FEATHER_API_KEY" -H 'Content-Type: application/json' \
+  -d '{
+    "name": "Payment reminders",
+    "default_schedule": {
+      "enabled": true, "timezone": "America/New_York",
+      "window_start": "10:00", "window_end": "16:00", "days_of_week": [0, 1, 2, 3, 4]
+    },
+    "fields": [
+      {"key":"borrower_first_name","display_name":"First name","field_type":"string","required":true},
+      {"key":"amount_due","display_name":"Payment amount","field_type":"string","required":true},
+      {"key":"due_date","display_name":"Due date","field_type":"string","required":true},
+      {"key":"days_past_due","display_name":"Days past due","field_type":"string","required":true}
+    ],
+    "steps": [{
+      "agent_id": "cc59988d-800f-434b-80c1-e7d211535fac",
+      "delay": {"minutes": 0}, "advance_on_dispositions": [],
+      "retry_on_dispositions": ["no_answer"], "max_retries": 1, "retry_delay": {"days": 1},
+      "input_mappings": [
+        {"campaign_field_key":"borrower_first_name","agent_input_key":"borrower_first_name"},
+        {"campaign_field_key":"amount_due","agent_input_key":"amount_due"},
+        {"campaign_field_key":"due_date","agent_input_key":"due_date"},
+        {"campaign_field_key":"days_past_due","agent_input_key":"days_past_due"}
+      ]
+    }]
+  }'
+```
+
+Save the response's `id` as `CAMPAIGN_ID`. A campaign must have an enabled `default_schedule`; optional `state_schedule_overrides` narrow or change the campaign window for a state. Campaign hours cannot widen your [organization's calling window](/guides/outbound-calling-controls).
+
+Campaign field types are `string`, `int`, `float`, `bool`, and `enum`. Use `default_value` for a shared fallback and supply `enum_choices` for an enum. Only mapped inputs pass to the agent. For a multistep campaign, choose distinct advance and retry outcomes from `GET /v1/campaigns/available-dispositions?agent_id=…`. `max_retries` counts additional attempts, not the first call.
+
+### 2. Activate the campaign
+
+```bash
+curl -X POST "https://api.featherhq.com/v1/campaigns/$CAMPAIGN_ID/activate" \
+  -H "x-api-key: $FEATHER_API_KEY"
+```
+
+A `422 CAMPAIGN_NOT_READY` response means the campaign cannot launch. Read `blockers` and `warnings` with `GET /v1/campaigns/{campaign_id}/readiness`. To check a new definition before saving it, send the same create body to `POST /v1/campaigns/definition:readiness`. To launch exactly the version you reviewed, send its `definition_generation` as `expected_generation` in the JSON body, for example `-H "Content-Type: application/json" -d '{"expected_generation": 3}'`. A stale value returns `409`.
+
+### 3. Enroll a contact
+
+Use a number you have permission to call. The phone is required. Your own `org_external_end_user_id` lets you look up the lead later without storing a Feather ID.
+
+```bash
+curl -X POST "https://api.featherhq.com/v1/campaigns/$CAMPAIGN_ID/enrollments" \
+  -H "x-api-key: $FEATHER_API_KEY" -H 'Content-Type: application/json' \
+  -d '{
+    "phone": "+12125550123", "org_external_end_user_id": "borrower-42",
+    "contact_state": "NY", "contact_timezone": "America/New_York",
+    "variables": {
+      "borrower_first_name": "Jordan", "amount_due": "$346.60",
+      "due_date": "November 1", "days_past_due": "18"
+    }
+  }'
+```
+
+Feather uses the supplied contact timezone, not the phone's area code. To schedule a first call for a particular date, send `start_at` with a UTC offset or `Z`. The first-step delay still applies, and the appointment cannot override calling hours.
+
+## Edit, pause, or archive a campaign
+
+Read `GET /v1/campaigns/{campaign_id}` for the current definition and its `definition_generation`. Use that generation as `expected_generation` when you `PATCH /v1/campaigns/{campaign_id}/definition` for a partial edit or `PUT /v1/campaigns/{campaign_id}/definition` for a full replacement. On `409`, re-read before you reapply the change. Keep the `id` of each step you retain. An edit can reschedule waiting leads, but it cannot rewrite a call in progress or rerun a completed step.
+
+- Review a change with `POST /v1/campaigns/{campaign_id}/definition:preview`. Before changing a field's type, use `POST /v1/campaigns/{campaign_id}/field-type-checks`. Read progress at `GET /v1/campaigns/{campaign_id}/field-type-checks/{check_id}` and append `/findings` to list values that would not convert.
+- To stop starting calls temporarily, `POST /v1/campaigns/{campaign_id}/pause`. Cadence delays freeze until you `POST /v1/campaigns/{campaign_id}/resume`. Absolute appointments keep their dates.
+- `POST /v1/campaigns/{campaign_id}/archive` permanently stops the campaign. No new calls start, and Feather cancels open enrollments in the background. `POST /v1/campaigns/{campaign_id}/clone` creates a fresh draft. Campaign statuses are `draft`, `active`, `paused`, and `archived`.
+
+## Enroll contacts in bulk
+
+**JSON:** Send up to 1,000 `contacts` to `POST /v1/campaigns/{campaign_id}/enrollments:bulk`. Each uses the single-enrollment shape. Supply an `idempotency_key` to retry the batch without creating a second job. A `202` means Feather accepted the job, not every contact. Poll `GET /v1/campaigns/{campaign_id}/bulk-enroll-jobs/{job_id}` for counts and per-contact results.
+
+**CSV:** Preview the import before enrolling its rows:
+
+1. Call `POST /v1/campaigns/{campaign_id}/imports/upload-url`. Send a multipart POST to its `upload_url`, with every returned `upload_fields` value followed by the file part. Do not send your Feather API key to the upload URL.
+2. Call `POST /v1/campaigns/{campaign_id}/imports` with the returned `object_key` as `input_object_key`. Set `column_mappings` from CSV header to campaign field key. Map the phone column to `__phone__`; use `__start_at__` for an appointment column.
+3. Poll `GET /v1/campaigns/{campaign_id}/imports/{import_id}`. At `preview_ready`, review the preview, then POST to the import's `/confirm` or `/cancel` endpoint. Cancellation does not undo rows already enrolled.
+4. Once complete, `GET /v1/campaigns/{campaign_id}/imports/{import_id}/result` returns a short-lived URL for the result CSV.
+
+## Find out why a contact hasn't been called
+
+After checking the input, Feather applies three enrollment checks in order. An organization-wide DNC block creates a terminal `suppressed` enrollment without dialing. A `not_interested` block for this campaign refuses enrollment. If neither applies, a second live enrollment for the same campaign and contact returns `409`. Feather checks DNC and `not_interested` again before each dial. A block added after enrollment ends the lead as `suppressed` without a call. Review campaign blocks with `GET /v1/campaigns/{campaign_id}/not-interested`; an authorized clear uses `POST /v1/campaigns/{campaign_id}/not-interested/{entry_id}/clear` and does not clear DNC.
+
+Read `GET /v1/campaigns/{campaign_id}/enrollments/{enrollment_id}`. `status` is `active`, `completed`, `cancelled`, `failed`, or `suppressed`. An active lead need not be ready to dial:
+
+| Field | What to look for |
+| --- | --- |
+| `scheduling_state` | Distinguishes a lead in flight from one waiting for a window, appointment, cadence delay, or hold release. |
+| `hold_reason` | A missing required variable holds the lead at dial time, not at enrollment. Fix its inputs rather than enrolling it again. |
+| `next_due_at` | Earliest wall-clock time the lead can become eligible, not a promised dial time. |
+| `not_before_reason` | `window` means calling hours; `start_at` means the lead's appointment; `snooze` means an operator rescheduled it. |
+
+On that enrollment URL, POST to `/hold` or `/resume` for a manual hold, `/reschedule` with `not_before_at` to snooze, or `/cancel` to stop. PATCH `/variables` to correct lead data while there is no authorized call. To cancel by your own key, use `POST /v1/campaigns/{campaign_id}/enrollments:cancel` with `org_external_end_user_id` or `phone`.
+
+## Read results
+
+| Question | Request |
+| --- | --- |
+| What happened to one lead? | `GET /v1/campaigns/{campaign_id}/enrollments/{enrollment_id}/output`, or `GET /v1/campaigns/{campaign_id}/enrollments/output` with `org_external_end_user_id` or `phone`. |
+| What happened on each attempt? | `GET /v1/campaigns/{campaign_id}/enrollments/{enrollment_id}/executions`. Append `/{step_execution_id}/output` for one attempt's inputs, extraction, and transcript. |
+| How many leads reached each outcome? | `GET /v1/campaigns/{campaign_id}/summary`. For trends, use `GET /v1/analytics/campaigns/performance-timeseries`; the same analytics group has `/summary`, `/outcome-breakdown`, and `/dashboard`. |
+| How do I download the results? | `POST /v1/campaigns/{campaign_id}/exports` starts a CSV export. List requests with `GET /v1/campaigns/{campaign_id}/exports`; append `/{export_id}` to get its status and download URL. |
+
+Output reads include conversation data and require both `campaigns:read` and `conversations:read`. For updates without polling, subscribe to the [webhook events](/guides/webhooks) `campaign.step.completed`, `campaign.enrollment.held`, and `campaign.enrollment.hold_released`.
+
+[Campaigns API reference](/api-reference/campaigns/list-campaigns)

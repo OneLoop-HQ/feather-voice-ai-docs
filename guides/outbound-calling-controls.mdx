@@ -1,0 +1,54 @@
+---
+title: "Outbound calling controls"
+description: "Set calling hours, manage queued calls, reserve inbound lines, and honor voice and SMS opt-outs."
+---
+
+Use organization settings to control when [direct calls](/guides/voice-calls) and [campaign calls](/guides/outbound-campaigns) may dial. A calling window limits the time of day; a line limit caps simultaneous calls; a do-not-contact entry blocks a specific contact.
+
+## Set calling hours and holidays
+
+Read the current window with `GET /v1/voice/call-window`. This example replaces it with 9 a.m. to 5 p.m. on weekdays in New York. `days_of_week` starts with Monday (`0`) and ends with Sunday (`6`). An empty list means every day.
+
+```bash
+curl -X PUT https://api.featherhq.com/v1/voice/call-window \
+  -H "x-api-key: $FEATHER_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"enabled":true,"timezone":"America/New_York","window_start":"09:00","window_end":"17:00","days_of_week":[0,1,2,3,4]}'
+```
+
+A queued call waits until the window opens. A campaign must also pass its own schedule in the contact's local time. For a direct phone test, `instant: true` on `POST /v1/voice/outbound` skips the calling window; it does not bypass DNC or capacity limits.
+
+- **Holidays:** Read `GET /v1/voice/holiday-calendar` and replace it with `PUT /v1/voice/holiday-calendar`. Send `enabled` and `holidays`. Each holiday has a `start_date`, an optional inclusive `end_date`, and an optional `recurring` flag for an annual holiday. Holidays restrict enabled calling windows.
+- **Queue expiry:** Use `GET /v1/voice/call-expiry` and `PUT /v1/voice/call-expiry` to set the maximum queue wait. For example, `{"enabled":true,"days":1,"hours":0}` expires a still-queued call after one day instead of dialing it late. A direct outbound request can override this with `expires_in_seconds`; omit it to inherit the organization setting or send `0` to disable expiry for that call.
+
+## Pause, resume, or cancel queued calls
+
+Check `GET /v1/voice/outbound/controls` for the organization pause and any paused agents. `GET /v1/voice/outbound/queued` lists queued calls; filter by `agent_id` or `paused`. Each row has a `conversation_id` for acting on that call alone.
+
+| Action | Organization or agent | One queued call |
+| --- | --- | --- |
+| Pause dialing | `POST /v1/voice/outbound/pause` | `POST /v1/voice/outbound/queued/{conversation_id}/pause` |
+| Resume dialing | `POST /v1/voice/outbound/resume` | `POST /v1/voice/outbound/queued/{conversation_id}/resume` |
+| Cancel pending calls | `POST /v1/voice/outbound/cancel` | `POST /v1/voice/outbound/queued/{conversation_id}/cancel` |
+
+For the organization or agent endpoints, send `{"scope":"org"}` or use `scope: "agent"` with `agent_id`. Cancel removes pending work; it doesn't hang up a connected call. To suspend a campaign's cadence rather than cancel a backlog, [pause the campaign](/guides/outbound-campaigns#edit-pause-or-archive-a-campaign).
+
+## Reserve lines for inbound calls
+
+`GET /v1/voice/org/call-lines` reports `total_lines`, `inbound_reserved_lines`, `outbound_lines`, `active_calls`, and `active_outbound_calls`. To leave room for callers who dial in, read `GET /v1/voice/org/entitlements` and set `inbound_reserved_calls` with `PUT /v1/voice/org/entitlements`. Reserving lines reduces outbound capacity; it does not raise your total.
+
+`GET /v1/voice/org/pacing` reports how fast Feather may start new dials, which is separate from how many calls can stay connected. Set `max_active_calls` on a campaign to limit that campaign's share of the outbound lines. Direct and campaign calls share the same contact protection: Feather allows at most one outbound call to a contact at a time.
+
+## Block a contact across voice and SMS
+
+Feather maintains one do-not-contact (DNC) list for the organization. An SMS STOP blocks outbound calls too. A voice or imported DNC entry also blocks outbound SMS. An SMS START or an authorized clear re-enables both channels; the last action wins. A clear permits future contact only: it does not revive enrollments that already ended or resend failed messages. Feather also checks every connected voice call for an in-call opt-out, such as "take me off your list". A confident detection adds the contact to the list and sets the disposition to `dnc`; this check cannot be turned off. A campaign's `not_interested` block applies only to that campaign.
+
+```bash
+curl -X POST https://api.featherhq.com/v1/communication/dnc/entries \
+  -H "x-api-key: $FEATHER_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"phone":"+12125550123","reason":"Requested no further contact"}'
+```
+
+- Use `GET /v1/communication/dnc` to list entries or `POST /v1/communication/dnc/import` with an `entries` array to add multiple contacts. To clear one by ID, use `POST /v1/communication/dnc/entries/{entry_id}/clear`.
+- If your application stores only phone numbers, use `PUT /v1/communication/dnc` with `phone` to block a number, `GET /v1/communication/dnc/{phone_e164}` to check `suppressed`, or `DELETE /v1/communication/dnc/{phone_e164}` to clear it.
+
+[Voice API reference](/api-reference/voice/list-voices) · [Communication API reference](/api-reference/communication/list-org-phone-numbers)

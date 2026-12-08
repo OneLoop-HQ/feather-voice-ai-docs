@@ -1,125 +1,72 @@
 ---
-title: "Policies: Guardrails for Your Assistants"
-sidebarTitle: "Policies"
-description: "Policies are guardrails that run at defined enforcement points in a turn. Use expression or LLM-judge checks to block, redact, append, require approval, or hand off."
+title: "Policies"
+description: "Test a policy against a sample, choose whether to stop, mask, or flag a match, and apply it to one agent revision or your organization."
 ---
 
-Policies are the guardrails that keep your assistants safe and on-brand. Each policy runs a **check** at a specific **enforcement point** in a turn and takes an **action** when the check fails — for example, blocking a response, redacting sensitive text, or pausing for human approval.
+A policy defines a rule for a conversation: at a **moment** in a turn, if a **condition** holds, apply an **outcome**. For example, before the agent sees a tool result, mask any email addresses in that result.
 
-Like assistants and tools, policies use a revision model: a `Policy` record holds identity and a pointer to the active `PolicyRevision`, which holds the check and action configuration. Make a revision live with `POST /v1/policies/{policy_id}/set-active-revision`.
+## Choose a moment and outcome
 
-## Enforcement points
+`GET /v1/policies/capabilities` is the live list of combinations the API accepts. Use `mode: "enforce"` to stop (`action: "block"`) or mask (`action: "redact"`). Use `mode: "monitor"` to flag matches without changing the conversation. The `action` for a flag depends on the moment:
 
-A policy declares where in the turn it runs:
+| Moment (`enforcement_point`) | Condition (`check_type`) | Enforce | Flag: `action` in monitor mode |
+| --- | --- | --- | --- |
+| Customer message (`input`) | `llm_judge` | Stop | `block` |
+| Customer message (`input`) | `pattern` | Stop or mask | `block` |
+| Before a tool runs (`pre_tool`) | `expression` or `llm_judge` | Stop | `block` |
+| Tool result (`post_tool`) | `pattern` | Mask | `redact` |
+| Agent reply (`agent_response`) | `llm_judge` | Stop | `block` |
+| Agent reply (`agent_response`) | `pattern` | Stop or mask | `block` |
 
-| Enforcement point | When it runs |
-|---|---|
-| `input` | On the incoming user message, before the assistant acts |
-| `pre_tool` | Before a tool call executes |
-| `post_tool` | After a tool call returns, on its result |
-| `agent_response` | On the assistant's outgoing reply |
+Set `check_config` to match the condition:
 
-Pin a `pre_tool` or `post_tool` policy to a specific tool with `tool_target` (a canonical tool key such as `api:<uuid>`).
+- A `pattern` matches built-in `detectors`, literal `words`, or regular expressions in `patterns`. The built-in detectors are `card_number`, `us_ssn`, `email`, and `phone`.
+- An `expression` tests tool inputs. `GET /v1/policies/expression-schema` lists the paths and operators. To limit a tool-call or tool-result rule to a specific tool, set `tool_target`.
+- A described condition (`llm_judge`) uses `guardrail_text` to say what should count as a match. Set `sensitivity` to `strict`, `balanced` (default), or `lenient`. A strict check flags a match at a lower confidence than a lenient one.
 
----
+New policies cannot append text, require approval, or hand off a conversation. A stored pre-tool rule that used to wait for a person stops the tool call instead.
 
-## Check types
+## Test before applying a policy
 
-Each policy revision uses one of two check types:
+Send the draft and a representative sample to `POST /v1/policies/test`. This runs the check without saving a policy or affecting a conversation:
 
-<CardGroup cols={2}>
-  <Card title="expression" icon="code">
-    A deterministic rule evaluated against turn context (message text, tool arguments, tool results). Fast and free. Inspect the available paths and operators with `GET /v1/policies/expression-schema`.
-  </Card>
-  <Card title="llm_judge" icon="scale-balanced">
-    A natural-language rubric (`guardrail_text`) evaluated by a judge model. Use it for nuanced checks like tone, compliance, or topicality. Configure the org-wide judge model with `GET`/`PUT /v1/policies/judge-model`.
-  </Card>
-</CardGroup>
+```bash
+curl -sS -X POST https://api.featherhq.com/v1/policies/test \
+  -H "x-api-key: $FEATHER_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "enforcement_point": "post_tool",
+    "check_type": "pattern",
+    "check_config": {"detectors": ["email"]},
+    "action": "redact",
+    "mode": "enforce",
+    "sample": {"kind": "text", "text": "Contact: buyer@example.com"}
+  }'
+```
 
----
+Look for `outcome: "mask"` and check `masked_text` to see what the agent would receive. Use a `tool_call` sample for `pre_tool`; use a `text` sample at the other moments.
 
-## Actions
+To save this rule, remove `sample`, add a `name`, and send the body to `POST /v1/policies`. This creates the policy and its first active policy revision. To try it in live traffic without masking yet, save it with `mode: "monitor"`. To change the rule later, create a revision with `POST /v1/policies/{policy_id}/revisions`, then send its `revision_id` to `POST /v1/policies/{policy_id}/set-active-revision`.
 
-When a check fails, the policy takes its configured action:
+## Apply the policy
 
-| Action | Effect |
-|---|---|
-| `block` | Stop the response and return a safe message |
-| `redact` | Remove or mask the offending content |
-| `append` | Add text (e.g. a disclaimer) to the response |
-| `require_approval` | Pause and create a human approval request (`pre_tool` only) |
-| `handoff` | Hand the conversation to a human |
-
-Configure the action with `action_config` — for example a `safe_message` for `block` or `disclaimer_text` for `append`.
-
----
-
-## Enforce vs. monitor
-
-Every policy revision has a `mode` that controls whether it acts or just observes:
-
-<CardGroup cols={2}>
-  <Card title="monitor" icon="eye">
-    The default. The policy evaluates and records what it <em>would</em> have done (`would_be_action`) but never changes the conversation. Use it to canary a new policy safely.
-  </Card>
-  <Card title="enforce" icon="shield-halved">
-    The policy takes its action for real.
-  </Card>
-</CardGroup>
-
-Two more dials tune behavior:
-
-- **`strictness`** — `strict` or `relaxed` (default `relaxed`). Trades latency for thoroughness on streaming responses.
-- **`on_error`** — `fail_open` or `fail_closed`. Whether a check that errors lets the turn proceed or blocks it. `block` policies default to `fail_closed`.
-
----
-
-## Organization-wide policies and the kill switch
-
-A policy's `scope` (set at creation) controls how it attaches:
-
-- **`attachable`** (default) — opt-in; you attach it to specific assistant revisions.
-- **`organization`** — automatically applies to every assistant in the org; never appears in `policy_refs`.
-
-There is also an org-wide master switch: `GET`/`PUT /v1/policies/enforcement`. Turning enforcement off makes the resolver yield no policies for the entire organization — useful as an emergency kill switch.
-
----
-
-## Attaching policies to an assistant
-
-Attach `attachable` policies to an assistant revision with `PUT /v1/assistants/revisions/{revision_id}/policies`:
+The default `scope` is `attachable`: the rule runs only on agent revisions you attach it to. Use `GET /v1/assistants/revisions/{revision_id}/policies` to read the current attachments, then send the full desired list to `PUT /v1/assistants/revisions/{revision_id}/policies`. Each entry references the policy ID, not the policy revision ID:
 
 ```json
 {
   "policies_enabled": true,
-  "policy_refs": [
-    { "policy_id": "<policy-id>" }
-  ]
+  "policy_refs": [{"policy_id": "77c8ebc2-f336-49b8-b62d-4824a34a1dee"}]
 }
 ```
 
-`policy_refs` is a full replacement of the attachment set (`[]` detaches all). `policies_enabled` is a per-revision master switch. Preview how everything resolves — per enforcement point, per transport — with `GET /v1/assistants/{agent_id}/enforcement-plan`.
+`DELETE /v1/assistants/revisions/{revision_id}/policies` detaches all explicitly attached policies. A policy with `scope: "organization"` applies automatically and never appears in that list.
 
-<Note>
-  Evaluation priority is set by the `priority` field on the policy revision, not
-  on the attachment. An attachment reference carries only `policy_id`.
-</Note>
+To turn off **both** scopes for one agent revision, set `policies_enabled` to `false` on its attachment endpoint. For the organization-wide switch, read `GET /v1/policies/enforcement` or send `{"enabled": false}` to `PUT /v1/policies/enforcement`.
 
----
+## Understand stops and check failures
 
-## Inspecting evaluations
+A stop is a normal outcome: it does not fail the turn or hang up a call. A stopped tool never runs; the agent receives a denial and continues. A stopped customer message never reaches the model. If a reply is stopped, the agent gets one chance to regenerate it; a second stop delivers fixed wording.
 
-Every policy evaluation is recorded. Query the audit log with `GET /v1/policies/evaluations`, filtering by `conversation_id`, `policy_id`, `result`, or `enforcement_point`. Each row includes `result` (`pass`, `fail`, `error`, or `skipped`), `action_taken`, `would_be_action`, `mode`, `transport_class`, `channel`, and `latency_ms`.
+The **failure rule** applies when an enforcing check errors or times out. Before a tool call, Feather denies the call. For a customer message, a tool result, or a reply, it releases the content and records the error. Monitor mode never changes the turn.
 
----
-
-## Next steps
-
-<CardGroup cols={2}>
-  <Card title="Human-in-the-loop" icon="user-check" href="/guides/human-in-the-loop">
-    See how the <code>require_approval</code> and <code>handoff</code> actions surface to human reviewers.
-  </Card>
-  <Card title="Policies API reference" icon="code" href="/api-reference/policies/create-a-policy">
-    Full reference for policy, revision, enforcement, and evaluation endpoints.
-  </Card>
-</CardGroup>
+`GET /v1/policies/{policy_id}/activity` lists that policy's matches and errors, newest first. Use `GET /v1/policies/evaluations` to query across policies or filter by `conversation_id`. Clean passes do not create evaluation rows.

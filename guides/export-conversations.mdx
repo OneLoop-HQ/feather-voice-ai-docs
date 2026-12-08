@@ -1,87 +1,75 @@
 ---
-title: "Export Conversation Transcripts"
-sidebarTitle: "Export Conversations"
-description: "Request a bulk, encrypted export of conversation transcripts filtered by date and channel, then download the files with per-file tokens."
+title: "Export conversation transcripts"
+sidebarTitle: "Export conversations"
+description: "Export session details and messages for a date range, inspect the export job, and download its files."
 ---
 
-For analytics, compliance, or backup, export conversation transcripts in bulk. Exports run asynchronously: you request one over a date window, poll until it finishes, then download the resulting files with short-lived, per-file tokens.
-
-<Note>
-  Exports require the `conversations:export` permission, and an organization can
-  have only one active export at a time (`409` otherwise).
-</Note>
+Use an export for many conversations or to retrieve an archived transcript. For a single conversation still in hot storage, [read its transcript](/guides/run-a-conversation#retrieve-the-transcript) instead. Export creation, history, and downloads all require `conversations:export`.
 
 ## Request an export
 
-Provide a required `start`/`end` window and, optionally, the same filters available on the conversation list (channel, status, end user, and more).
+`POST /v1/conversations/exports` selects conversations by creation time. `start` is inclusive and `end` is exclusive. This example requests live voice conversations created during one day:
 
 ```bash
-curl -X POST https://api-sandbox.featherhq.com/v1/conversations/exports \
-  -H "x-api-key: <your_api_key>" \
+curl -X POST https://api.featherhq.com/v1/conversations/exports \
+  -H "x-api-key: $FEATHER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "export_format": "ndjson",
     "start": "2026-07-01T00:00:00Z",
-    "end": "2026-08-01T00:00:00Z",
-    "channel": "voice"
+    "end": "2026-07-02T00:00:00Z",
+    "channel": "voice",
+    "session_type": ["live"]
   }'
 ```
 
-The endpoint returns `202` with a job object. `export_format` is `csv` (default) or `ndjson`.
+The response is `202` with a job `id`. `export_format` defaults to `csv`. To narrow the export before submitting it, add filters to the request body:
 
----
+| Filter by | Fields |
+|---|---|
+| Session attributes | `channel`, `status`, `priority`, `session_type` (array) |
+| Agent, campaign, or outcome | `assigned_agent_id`, `campaign_ids` (array), `disposition` (array) |
+| End user or contact details | `end_user_id`, `from_number`, `to_number`, `email` |
+| Search or exact identifiers | `q`, `id`, `external_session_id` |
+| Evaluations | `eval_filter` (`has_evals`, `no_evals`, `all_passed`, `any_failed`), `eval_sampling` (`sampled`, `not_sampled`, `pending`) |
 
-## Poll for completion
+The default rate limit is 30 export requests per hour. An organization can have only one `pending` or `running` export at a time. If creation returns `409`, wait for the active job to finish.
 
-Poll the job until its `status` is terminal:
+## Check the job
+
+Set `EXPORT_ID` to the returned job ID, then poll:
 
 ```bash
-curl https://api-sandbox.featherhq.com/v1/conversations/exports/<export_id> \
-  -H "x-api-key: <your_api_key>"
+curl "https://api.featherhq.com/v1/conversations/exports/$EXPORT_ID" \
+  -H "x-api-key: $FEATHER_API_KEY"
 ```
+
+Example response, shortened:
 
 ```json
 {
-  "id": "exp_01hxp2q3rs5t8u0",
+  "id": "5e8c65c9-bbe3-40c9-ab23-4940df2a7340",
   "status": "succeeded",
   "export_format": "ndjson",
   "total_rows": 1842,
   "files": [
-    { "name": "conversations-000.ndjson", "download_token": "..." }
+    {"name": "messages.ndjson", "download_token": "<file-specific-token>"}
   ],
-  "expires_at": "2026-08-02T00:00:00Z"
+  "expires_at": "2026-07-09T10:00:00Z"
 }
 ```
 
-Status moves through `pending` → `running` → `succeeded` (or `partial`, `failed`, `expired`). Once it's `succeeded` or `partial`, the `files` array carries a `download_token` per file.
-
----
+While `status` is `pending` or `running`, the files are not ready. A `succeeded` job has a complete package; for a `partial` job, check which files are available. A `failed` or `expired` job has no download tokens. To find a previous job, use `GET /v1/conversations/exports`. It lists newest first and accepts `status`, `limit`, and `cursor`.
 
 ## Download the files
 
-Download each file with its token before the export expires:
+Use the exact `name` and `download_token` from the same `files` entry. For example, set `DOWNLOAD_TOKEN` to the token for `messages.ndjson` and run:
 
 ```bash
-curl "https://api-sandbox.featherhq.com/v1/conversations/exports/<export_id>/download/conversations-000.ndjson?token=<download_token>" \
-  -H "x-api-key: <your_api_key>" \
-  -o conversations-000.ndjson
+curl --fail --get "https://api.featherhq.com/v1/conversations/exports/$EXPORT_ID/download/messages.ndjson" \
+  -H "x-api-key: $FEATHER_API_KEY" \
+  --data-urlencode "token=$DOWNLOAD_TOKEN" \
+  -o messages.ndjson
 ```
 
-<Tip>
-  For a single conversation's transcript, use the paginated
-  `GET /v1/conversations/{id}/turns` endpoint instead — see
-  [Run a Conversation](/guides/run-a-conversation#retrieve-the-transcript).
-</Tip>
-
----
-
-## Next steps
-
-<CardGroup cols={2}>
-  <Card title="Privacy & data protection" icon="shield-halved" href="/concepts/privacy">
-    Set retention policies that govern how long transcripts are kept.
-  </Card>
-  <Card title="Analytics" icon="chart-bar" href="/concepts/analytics">
-    Query aggregate metrics without exporting raw transcripts.
-  </Card>
-</CardGroup>
+A complete package contains separate session and message files plus `manifest.json`. Feather encrypts the package in storage and decrypts each file for download. A token is short-lived and tied to its file and caller. If it expires before the package's `expires_at`, fetch the job again for a fresh token. Protect the downloaded files: the message file contains transcript text.

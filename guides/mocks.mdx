@@ -1,88 +1,67 @@
 ---
-title: "Mock External APIs for Testing"
+title: "Mock an external API"
 sidebarTitle: "Mocks"
-description: "Stand up fake HTTP endpoints that return canned responses, so you can test assistants and tools without calling real services."
+description: "Point a tool at a test endpoint, choose which responses it returns, and inspect the requests your agent sends."
 ---
 
-A **mock** is a fake external HTTP endpoint, hosted by Feather at a per-organization URL, that returns responses you define. Point a tool at a mock instead of a real API and you can test your assistant's behavior deterministically — including error and edge cases — without side effects.
+Use a Feather mock to test how your agent handles an external API's response without calling the real service. Give the mock a default response for unmatched requests, then add scenarios for the requests you expect.
 
 ## Create a mock
 
-Each mock has a `slug` (unique per org) and a default response for unmatched requests.
+Choose a `slug` unique to your organization. This mock returns a `404` unless a scenario matches:
 
 ```bash
-curl -X POST https://api-sandbox.featherhq.com/v1/mocks \
-  -H "x-api-key: <your_api_key>" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "slug": "orders-api",
-    "name": "Orders API",
-    "default_status": 404,
-    "default_response_body": { "error": "not found" }
-  }'
+curl -X POST https://api.featherhq.com/v1/mocks \
+  -H "x-api-key: $FEATHER_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"slug":"orders-api","name":"Orders API","default_status":404,"default_response_body":{"message":"Order not found"}}'
 ```
 
-```json Response
-{
-  "id": "mock_01hxn2p3qr5s8t0",
-  "slug": "orders-api",
-  "public_url_path": "/mocks/<organization_id>/orders-api",
-  "is_enabled": true
-}
-```
+Save the response's `id` as `MOCK_ID` for the management calls below. To point your test tool at the mock, prefix the returned `public_url_path` with `https://api.featherhq.com`. This is a public test destination, not a management endpoint: use synthetic order data and don't send your Feather API key or upstream credentials to it.
 
-The `public_url_path` is the base URL you paste into a tool's configuration. Prefix it with the sandbox host: `https://api-sandbox.featherhq.com/mocks/<organization_id>/orders-api`.
+## Add a scenario
 
----
-
-## Add scenarios
-
-A **scenario** is a match rule that returns a specific response when an incoming request matches it. Scenarios are evaluated by `priority` (lowest first); the first match wins, and unmatched requests fall back to the mock's default.
+This scenario makes a request for one order return a shipping status. Other paths still receive the default response.
 
 ```bash
-curl -X POST https://api-sandbox.featherhq.com/v1/mocks/<mock_id>/scenarios \
-  -H "x-api-key: <your_api_key>" \
-  -H "Content-Type: application/json" \
+curl -X POST "https://api.featherhq.com/v1/mocks/$MOCK_ID/scenarios" \
+  -H "x-api-key: $FEATHER_API_KEY" \
+  -H 'Content-Type: application/json' \
   -d '{
-    "name": "Order found",
+    "name": "Shipped order",
     "priority": 10,
     "match_method": "GET",
-    "match_path_pattern": "/orders/{order_id}",
+    "match_path_pattern": "/orders/12345",
     "response_status": 200,
-    "response_body": { "id": "12345", "status": "shipped" },
-    "delay_ms": 150
+    "response_body": {"id":"12345","status":"shipped"}
   }'
 ```
 
-Match on method, path pattern (Starlette syntax like `/orders/{order_id}`), headers, query, and JSON body. Reorder scenarios with `POST /v1/mocks/{mock_id}/scenarios/reorder`, or replace the whole set atomically with `PUT /v1/mocks/{mock_id}/scenarios`.
+Point the tool at the mock's public URL with `/orders/12345` appended. To match any single order ID instead, use `/orders/{order_id}` as `match_path_pattern`. Scenarios can also match headers, query parameters, and JSON bodies. For body matching, send a JSON content type.
 
----
+Feather checks enabled scenarios in ascending `priority` order. The first match wins. Change priorities with `POST /v1/mocks/{mock_id}/scenarios/reorder`, or replace the entire set with `PUT /v1/mocks/{mock_id}/scenarios`.
 
-## Inspect traffic
+## Check the request
 
-Every request that hits the mock is logged. Review recent traffic and drill into a single request:
+After exercising the tool, list requests from the past hour. Leave out `matched_only` when debugging unexpected default responses.
 
 ```bash
-# Recent requests (filter by status, method, path, matched-only, since)
-curl "https://api-sandbox.featherhq.com/v1/mocks/<mock_id>/requests?since=1h&matched_only=true" \
-  -H "x-api-key: <your_api_key>"
-
-# Full detail for one request
-curl "https://api-sandbox.featherhq.com/v1/mocks/requests/<request_id>" \
-  -H "x-api-key: <your_api_key>"
+curl "https://api.featherhq.com/v1/mocks/$MOCK_ID/requests?since=1h" \
+  -H "x-api-key: $FEATHER_API_KEY"
 ```
 
-Use the log to confirm your assistant sent the request you expected and matched the scenario you intended. Disable a mock at any time with `POST /v1/mocks/{mock_id}/disable`.
+Filter by `scenario_id`, `status`, `method`, `path_contains`, or `matched_only`. `since` accepts a relative duration or an ISO 8601 timestamp. Use `GET /v1/mocks/requests/{request_id}` to inspect one logged request.
 
----
+## Edit or retire the mock
 
-## Next steps
+| Action | Endpoint |
+| --- | --- |
+| Edit a mock's name or default response | `PUT /v1/mocks/{mock_id}` |
+| Pause the mock without deleting it | `POST /v1/mocks/{mock_id}/disable` |
+| Resume it | `POST /v1/mocks/{mock_id}/enable` |
+| Delete the mock | `DELETE /v1/mocks/{mock_id}` |
+| Read one scenario | `GET /v1/mocks/scenarios/{scenario_id}` |
+| Update one scenario | `PUT /v1/mocks/scenarios/{scenario_id}` |
+| Delete one scenario | `DELETE /v1/mocks/scenarios/{scenario_id}` |
 
-<CardGroup cols={2}>
-  <Card title="Build your first assistant" icon="robot" href="/guides/build-your-first-assistant">
-    Register a custom tool, then point its URL at a mock while you test.
-  </Card>
-  <Card title="Evaluations" icon="chart-bar" href="/guides/evaluations">
-    Combine mocks with simulation suites for fully deterministic test runs.
-  </Card>
-</CardGroup>
+To test a tool against a mock as part of a repeatable agent test, see [Evaluations](/guides/evaluations).

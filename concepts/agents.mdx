@@ -1,0 +1,95 @@
+---
+title: "Agents"
+description: "Configure a voice agent, activate tools and knowledge bases, and release a revision without changing which revision an existing conversation uses."
+---
+
+An agent answers calls or messages using the instructions in its revision. The agent record holds its name, description, metadata, and `active_revision_id`. The revision holds the persona, system prompt, model tier, and the resources the agent can use.
+
+`POST /v1/assistants` creates both records. Save `agent.id` and `agent_revision.id` from the response. The first revision starts inactive: `agent.active_revision_id` is `null` until you [activate a revision](#release-a-revision). For a worked example, see [Build your first agent](/guides/build-your-first-agent).
+
+## Start from a template
+
+Instead of creating a blank agent, list templates with `GET /v1/agent-templates`. The catalog has six keys:
+
+| Template key | Use case |
+| --- | --- |
+| `ai-receptionist` | Answer inbound questions and route callers |
+| `application-document-followup` | Follow up on missing application documents |
+| `loan-inquiry-prequal` | Answer loan inquiries and collect prequalification details |
+| `loan-servicing-support` | Help existing borrowers with servicing questions |
+| `payment-reminders` | Remind borrowers about a payment |
+| `sales-outreach` | Contact prospective borrowers |
+
+`GET /v1/agent-templates/{template_key}` lists the personalization `fields` and sample document titles. Send your values in `fields` to `POST /v1/agent-templates/{template_key}/instantiate`. All fields are optional. Send a UUID as `request_id` and reuse it when retrying the same request to avoid creating a second agent.
+
+The response includes `agent_id`, the active `revision_id`, and `knowledge_base`. Feather queues ingestion of the sample documents but doesn't activate that knowledge base or assign a phone number. Review the documents before making them available to callers.
+
+## Activate tools and knowledge bases
+
+Put an `@kind:key` mention in the revision's `persona` or `system_prompt`. Tell the agent when to use it. The mention makes the resource available; adding an entry to `resource_settings` alone does not.
+
+| Mention | What to put after the colon |
+| --- | --- |
+| `@api:` | The UUID of a custom API tool |
+| `@integration:` | The connected tool's `slug`, not its UUID. Use its `id` only when editing that [integration tool](/guides/connect-an-integration). |
+| `@kb:` | The knowledge base UUID |
+| `@util:` | The suffix of the utility's `canonical_key` from `GET /v1/assistants/utilities/catalog`. For example, `util:now` becomes `@util:now`. |
+| `@platform:` | A tool name from `GET /v1/assistants/platform-tools/catalog` |
+
+For example, this revision update activates a knowledge base. Replace the example UUID in both places with your own. The optional settings key uses the same identifier **without** the `@`:
+
+```json
+{
+  "system_prompt": "When a caller asks about returns, search @kb:2a1d834b-e1ba-43f9-bb6d-d3df8aef3372 before answering.",
+  "resource_settings": {
+    "kb:2a1d834b-e1ba-43f9-bb6d-d3df8aef3372": {
+      "instruction": "Use the published return policy, not a previous caller's experience."
+    }
+  }
+}
+```
+
+For `api:` and `integration:` keys, `resource_settings` can specify `input_defaults`. For `kb:` keys, use `instruction`. Utilities have no per-resource settings. To check what Feather resolved, call `GET /v1/assistants/{agent_id}/revisions/{revision_id}/resources` and inspect `assistant` and `findings`.
+
+### Platform tools
+
+| Mention | What the agent can do |
+| --- | --- |
+| `@platform:end_session` | Close the conversation. |
+| `@platform:transfer_call` | Transfer a voice call to a configured destination. This ends the agent's current turn, not the call itself. |
+| `@platform:speak` | Play a line during a voice turn, then continue. Configure a saved line or allow agent-written text. |
+
+Put transfer destinations and speak settings in the revision's `platform_tools`, not `resource_settings`. Like other settings, `platform_tools` configures a tool but does not activate it. See [Voice calls](/guides/voice-calls) for call configuration.
+
+## Use conversation variables
+
+Declare your own inputs in `system_context_variables` and supply fallback values in `variable_defaults`. Phone calls and SMS also have built-in variables that you don't declare:
+
+| Variable | Value on this call or message |
+| --- | --- |
+| `{{feather.customer_phone}}` | The end user's number in E.164 format |
+| `{{feather.customer_phone_digits}}` | The last 10 digits of that number, without punctuation |
+| `{{feather.business_phone}}` | Your line: the number the customer reached or the one you called from |
+
+`GET /v1/assistants/builtin-variables/catalog` lists the built-ins and their channels. A browser call has no phone line, and even a phone call can have withheld caller ID. If an API tool references a missing built-in, Feather does not send the request.
+
+## Choose model and voice settings
+
+- Set `model_tier` on the revision to `low`, `medium` (default), `high`, or `extra_high`. You choose a tier, not a model. `GET /v1/model-router/tiers` lists the options.
+- Fast Mode requests priority processing for voice responses only. It starts on for new agents. Read `voice_fast_mode` on the agent record; send `{"enabled": false}` to `PUT /v1/assistants/{agent_id}/voice-fast-mode` to turn it off for that agent.
+- For post-call analysis, `knowledge_gap_analysis_enabled` and `post_session_summary_enabled` are agent-level switches. `GET /v1/assistants/{agent_id}/operational-settings` returns both along with `release_suite_id`, `release_gate_mode`, and `release_gate_max_failures`.
+- On the revision, `channel_specific_config` holds channel overrides and `current_time` controls time context. `slow_tool_wait_line` controls what the caller hears while a slow tool runs. `pre_call_webhook` can fill context before the first turn of an outbound call; it does not run on inbound calls.
+- Configure [post-call extraction](/guides/post-call-extraction) on the revision to collect structured results and dispositions. To attach [policies](/concepts/policies), use `PUT /v1/assistants/revisions/{revision_id}/policies`; `policy_refs` is read-only on the revision itself.
+
+## Release a revision
+
+1. To change behavior without editing the live revision, call `POST /v1/assistants/{agent_id}/revisions` with `based_on_revision_id`. This creates a new revision on the same agent without activating it.
+2. Update the candidate with `PATCH /v1/assistants/{agent_id}/revisions/{revision_id}`. The update edits the addressed revision in place, even if it is live. The response contains `revision`, `version`, and `prompt_findings`. Send the returned `version` as `base_version` on your next edit; a stale value returns `409`. Resolve prompt errors before activation.
+3. If the agent serves campaigns, check `GET /v1/assistants/{agent_id}/revisions/{revision_id}/campaign-impact` for incompatible or missing step inputs. If you configured a release suite, run `POST /v1/assistants/{agent_id}/revisions/{revision_id}/release-check`, then read its latest result with `GET /v1/assistants/{agent_id}/revisions/{revision_id}/release-check`. Both checks are advisory. See [Evaluations](/guides/evaluations) to configure a release suite.
+4. Call `POST /v1/assistants/{agent_id}/revisions/{revision_id}/activate`. New conversations use that revision by default. Activation doesn't move an existing conversation's revision pin. For a chat that needs a specific revision, send both `assistant_id` and `assistant_revision_id` to `POST /v1/conversations`. To roll back the default for new conversations, reactivate the earlier revision.
+
+### Archive, restore, or clone
+
+`POST /v1/assistants/{agent_id}/revisions/{revision_id}/archive` hides a revision from the default list without breaking existing pins. You can't archive the active revision or the last non-archived revision. List archived revisions with `GET /v1/assistants/{agent_id}/revisions?include_archived=true`. Restore one with `POST /v1/assistants/{agent_id}/revisions/{revision_id}/restore` before editing or activating it. Revision responses include `published_at` and `archived_at`.
+
+To make a separate agent rather than another revision, call `POST /v1/assistants/{agent_id}/clone` with a new `name` and optional source `revision_id`. The clone starts inactive and does not inherit deployments or conversation history.

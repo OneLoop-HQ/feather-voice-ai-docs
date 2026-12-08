@@ -1,310 +1,88 @@
 ---
-title: "Ingest and Index Documents into a Knowledge Base"
-sidebarTitle: "Ingest Documents"
-description: "Upload files, paste text, or sync from Notion and Google Drive into a Feather knowledge base. Track ingestion status and search your indexed content."
+title: "Ingest documents"
+description: "Upload files and text, track which items were indexed, or keep a knowledge base in sync with an external source."
 ---
 
-Feather's knowledge base pipeline accepts documents from virtually any source — local files, raw text, and third-party platforms like Notion, Google Drive, and S3. Once ingested, documents are chunked, embedded, and indexed so your assistants can perform semantic search at inference time. This guide covers the full ingestion lifecycle: uploading content, tracking job status, connecting external sources, and validating results with a live search query.
+Start with the ID of a [knowledge base](/concepts/knowledge-bases#create-a-knowledge-base). Use an upload for files or inline text. Use a connector for content you maintain in Notion, Google Drive, Confluence, or S3.
 
----
+## Upload files and text
 
-## Ingest files and text
+Set `KB_ID` to your knowledge base ID. This request uploads a PDF and a paragraph of text together. The `manifest` is a JSON array in a multipart form field. A file's `file_index` is its zero-based position among the `files` parts, not its position in the manifest.
 
-All file and text uploads go through a single unified endpoint that accepts `multipart/form-data`. You describe what you're uploading with a JSON **manifest** and attach the actual file bytes separately.
-
-**Endpoint:** `POST /v1/knowledge-base/knowledge-bases/{kb_id}/ingest`
-
-The request has two parts:
-
-| Field | Type | Description |
-|---|---|---|
-| `manifest` | JSON string | Array of item descriptors — one object per document |
-| `files` | File parts | The actual file bytes, referenced by `file_index` in the manifest |
-
-**Manifest item formats:**
-
-```json
-[
-  {
-    "type": "text",
-    "title": "FAQ",
-    "content": "What is Feather? Feather is an AI-powered customer experience platform."
-  },
-  {
-    "type": "file",
-    "file_index": 0,
-    "title": "Product Guide"
-  }
-]
-```
-
-Each item has a `type` of either `text` (inline content) or `file` (references an uploaded file part by its zero-based index). The `title` is stored with the document and surfaces in search results.
-
-**Full example — uploading a file and a text snippet together:**
-
-<CodeGroup>
-```bash cURL
-curl -X POST https://api-sandbox.featherhq.com/v1/knowledge-base/knowledge-bases/kb_01hx4mno5pqrstuvwxyz0001/ingest \
+```bash
+curl -X POST "https://api.featherhq.com/v1/knowledge-base/knowledge-bases/$KB_ID/ingest" \
   -H "x-api-key: $FEATHER_API_KEY" \
-  -F 'manifest=[{"type":"text","title":"FAQ","content":"What is Feather? Feather is an AI-powered customer experience platform."},{"type":"file","file_index":0,"title":"Product Guide"}]' \
-  -F 'files=@./product-guide.pdf'
-```
-</CodeGroup>
-
-```json
-{
-  "ingestion_job_id": "job_01hx7ingest9876543abcde",
-  "items": [
-    {
-      "manifest_index": 0,
-      "result": "queued",
-      "document_id": "doc_01hx7faq000000000000001"
-    },
-    {
-      "manifest_index": 1,
-      "result": "queued",
-      "document_id": "doc_01hx7pdf000000000000002"
-    }
-  ]
-}
+  -F 'manifest=[{"type":"text","title":"Returns FAQ","content":"Return unused items within 30 days of delivery."},{"type":"file","file_index":0,"title":"Warranty guide"}]' \
+  -F 'files=@./warranty.pdf'
 ```
 
-Each item in the response reports either `queued` (accepted for processing) or `duplicate` (an identical document already exists in the knowledge base and was skipped). Save the `ingestion_job_id` to track progress.
+A `202` means Feather accepted the submission, not that every item succeeded. Save `ingestion_job_id` and check each entry in `items` using its `manifest_index`:
 
-<Tip>
-  Duplicate detection is hash-based. If you re-upload the same file after editing it, the content hash changes and it will be ingested as a new version.
-</Tip>
+| `result` | What to do |
+| --- | --- |
+| `queued` | Save `document_id` and track the job. |
+| `duplicate` | Use `duplicate_of_document_id` and `duplicate_of_version_id` to find the existing content. |
+| `rejected` | Read `rejection_reason`, fix the item, and resubmit it. No job was created for that item. |
 
----
+The entire request fails if the manifest is invalid or no item is accepted. To replace an upload, include `document_id` on the manifest item. The target must be a manually uploaded document in this KB, and its replacement must not duplicate live content. Omitting `document_id` submits the item as a new document.
 
-## Track ingestion status
+## Track indexing
 
-Ingestion is asynchronous. Documents move through a pipeline — `queued → processing → completed` (or `failed`). Poll the job endpoint until `status` reaches a terminal state.
+Poll `GET /v1/knowledge-base/ingestion-jobs/{job_id}`. Use `status` to decide whether to keep polling, not `progress_pct`: a job can finish without indexing all of its content. `queued` and `processing` are in progress. Terminal statuses are `completed`, `partial_failure`, `failed`, `duplicate`, and `quarantined`.
 
-**Poll a specific job:**
+| To inspect or retry | Endpoint |
+| --- | --- |
+| See which documents failed and why | `GET /v1/knowledge-base/ingestion-jobs/{job_id}/documents` |
+| Inspect processing logs | `GET /v1/knowledge-base/ingestion-jobs/{job_id}/logs` |
+| Retry a `failed` or `partial_failure` job | `POST /v1/knowledge-base/ingestion-jobs/{job_id}/retry` |
+| Get counts for the whole KB, not a single job | `GET /v1/knowledge-base/knowledge-bases/{kb_id}/ingestion-status` |
 
-<CodeGroup>
-```bash cURL
-curl https://api-sandbox.featherhq.com/v1/knowledge-base/ingestion-jobs/job_01hx7ingest9876543abcde \
-  -H "x-api-key: $FEATHER_API_KEY"
-```
-</CodeGroup>
+The KB counts are `pending`, `processing`, `active`, `draft`, `archived`, `failed`, `quarantined`, and `total`. If a replacement is a draft, [check and promote its version](/concepts/knowledge-bases#add-and-maintain-content) before expecting it in default search results.
 
-```json
-{
-  "id": "job_01hx7ingest9876543abcde",
-  "knowledge_base_id": "kb_01hx4mno5pqrstuvwxyz0001",
-  "status": "processing",
-  "total_documents": 2,
-  "completed": 1,
-  "failed": 0,
-  "progress_pct": 50,
-  "created_at": "2024-05-14T11:00:00Z",
-  "updated_at": "2024-05-14T11:00:08Z"
-}
-```
+## Sync an external source
 
-| Field | Description |
-|---|---|
-| `status` | `queued` · `processing` → terminal `completed` · `partial_failure` · `failed` · `duplicate` · `quarantined` |
-| `total_documents` | Total items submitted in this job |
-| `completed` | Documents successfully embedded and indexed |
-| `failed` | Documents that encountered an error |
-| `progress_pct` | Integer 0–100 derived from completed / total |
+1. Create a source with `POST /v1/knowledge-base/knowledge-bases/{kb_id}/sources`. For `notion`, `google_drive`, or `confluence`, supply the ID of an [active integration connection](/guides/connect-an-integration) for the same provider. For example, replace this UUID with your Notion connection ID:
 
-**Check aggregate status across the whole knowledge base:**
+   ```json
+   {
+     "provider": "notion",
+     "integration_connection_id": "8ce4a02b-6198-40e7-ad47-675b11643d9b"
+   }
+   ```
 
-<CodeGroup>
-```bash cURL
-curl https://api-sandbox.featherhq.com/v1/knowledge-base/knowledge-bases/kb_01hx4mno5pqrstuvwxyz0001/ingestion-status \
-  -H "x-api-key: $FEATHER_API_KEY"
-```
-</CodeGroup>
+   For `s3`, omit `integration_connection_id`. Supply `bucket`, `region`, and `auth_mode` in `config`. With `s3_access_key`, put `access_key_id` and `secret_access_key` in `credentials`; with `s3_role`, put `role_arn` and `external_id` there. `credentials` is write-only.
 
-```json
-{
-  "knowledge_base_id": "kb_01hx4mno5pqrstuvwxyz0001",
-  "pending": 0,
-  "processing": 1,
-  "active": 40,
-  "failed": 1,
-  "total": 42
-}
-```
+2. Save the source `id`. For Notion, Confluence, or S3, browse available items with `GET /v1/knowledge-base/knowledge-bases/{kb_id}/sources/{source_id}/pages`. Google Drive doesn't support this browse route; select individual files with Google Picker or use known file IDs, not folder IDs.
 
-The aggregate counts documents by lifecycle state: `pending`, `processing`, `active` (indexed and live), `draft`, `archived`, `failed`, and `quarantined`, with `total` summing them. Use this endpoint on the dashboard or during health checks to confirm your knowledge base is fully indexed — i.e. all documents are `active` — before going live.
+3. Add a root with `POST /v1/knowledge-base/knowledge-bases/{kb_id}/sources/{source_id}/roots`. For Notion, Confluence, or Google Drive, send `provider_item_id`. For S3, send `s3_path` with an object key or prefix.
 
-<Tip>
-  Retry failed documents without re-uploading them. Send a `POST` to `/v1/knowledge-base/ingestion-jobs/{job_id}/retry` and Feather will re-queue only the failed items from that job.
-</Tip>
+4. Start the sync with `POST /v1/knowledge-base/knowledge-bases/{kb_id}/sources/{source_id}/sync`. Check `GET /v1/knowledge-base/knowledge-bases/{kb_id}/sources/{source_id}/sync/status` for progress and errors.
 
----
+5. To schedule later syncs, send `auto_sync_enabled: true` and `sync_interval_seconds` to `PATCH /v1/knowledge-base/knowledge-bases/{kb_id}/sources/{source_id}/schedule`. Set `auto_sync_enabled: false` to pause.
 
-## Connect external sources
+## Check what the agent will find
 
-For Notion pages, Google Drive folders, and S3 buckets, Feather syncs content automatically rather than requiring manual uploads. The flow is: create a connection → add the source → define roots → trigger a sync → optionally schedule recurring syncs.
+Search for a question your document answers. This example uses the `KB_ID` from the upload:
 
-<Note>
-  External source integrations require an active integration connection for your provider. See [Connect an Integration](/guides/connect-an-integration) to set one up before continuing.
-</Note>
-
-<Steps>
-
-  <Step title="Add the source to your knowledge base">
-    <CodeGroup>
-    ```bash cURL
-    curl -X POST https://api-sandbox.featherhq.com/v1/knowledge-base/knowledge-bases/kb_01hx4mno5pqrstuvwxyz0001/sources \
-      -H "x-api-key: $FEATHER_API_KEY" \
-      -H "Content-Type: application/json" \
-      -d '{
-        "provider": "notion",
-        "integration_connection_id": "conn_01hx8notion123456789abc"
-      }'
-    ```
-    </CodeGroup>
-
-    ```json
-    {
-      "id": "src_01hx8source9876543210ab",
-      "knowledge_base_id": "kb_01hx4mno5pqrstuvwxyz0001",
-      "provider": "notion",
-      "integration_connection_id": "conn_01hx8notion123456789abc",
-      "auto_sync_enabled": false,
-      "created_at": "2024-05-14T11:10:00Z"
-    }
-    ```
-
-    Supported values for `provider`: `notion`, `google_drive`, `s3`, and `url` (web pages). `notion` and `google_drive` require an active integration connection; `s3` accepts inline credentials and `url` needs no connection.
-  </Step>
-
-  <Step title="Add roots">
-    Roots define the top-level pages, folders, or prefixes that Feather will crawl. Everything nested beneath a root is included in the sync.
-
-    <CodeGroup>
-    ```bash cURL
-    curl -X POST https://api-sandbox.featherhq.com/v1/knowledge-base/knowledge-bases/kb_01hx4mno5pqrstuvwxyz0001/sources/src_01hx8source9876543210ab/roots \
-      -H "x-api-key: $FEATHER_API_KEY" \
-      -H "Content-Type: application/json" \
-      -d '{
-        "provider_item_id": "1a2b3c4d-notion-page-id-here"
-      }'
-    ```
-    </CodeGroup>
-
-    You can add multiple roots to the same source — for example, different top-level Notion pages for different product areas.
-  </Step>
-
-  <Step title="Trigger a manual sync">
-    <CodeGroup>
-    ```bash cURL
-    curl -X POST https://api-sandbox.featherhq.com/v1/knowledge-base/knowledge-bases/kb_01hx4mno5pqrstuvwxyz0001/sources/src_01hx8source9876543210ab/sync \
-      -H "x-api-key: $FEATHER_API_KEY"
-    ```
-    </CodeGroup>
-
-    ```json
-    {
-      "job_id": "job_01hx8sync0000001234abcd",
-      "status": "queued",
-      "message": "Sync has been queued"
-    }
-    ```
-
-    Track this job using the `ingestion-jobs/{job_id}` endpoint covered in the previous section.
-  </Step>
-
-  <Step title="Enable automatic recurring syncs">
-    Keep your knowledge base fresh by scheduling periodic syncs. Set `sync_interval_seconds` to control how often Feather re-crawls the source.
-
-    <CodeGroup>
-    ```bash cURL
-    curl -X PATCH https://api-sandbox.featherhq.com/v1/knowledge-base/knowledge-bases/kb_01hx4mno5pqrstuvwxyz0001/sources/src_01hx8source9876543210ab/schedule \
-      -H "x-api-key: $FEATHER_API_KEY" \
-      -H "Content-Type: application/json" \
-      -d '{
-        "auto_sync_enabled": true,
-        "sync_interval_seconds": 3600
-      }'
-    ```
-    </CodeGroup>
-
-    The example above syncs the source every hour (`3600` seconds). Set `auto_sync_enabled: false` to pause automatic syncing without deleting the schedule configuration.
-  </Step>
-
-</Steps>
-
----
-
-## Search your knowledge base
-
-Before connecting a knowledge base to an assistant, validate that your content is indexed and returning relevant results.
-
-<CodeGroup>
-```bash cURL
-curl -X POST https://api-sandbox.featherhq.com/v1/knowledge-base/search \
+```bash
+curl -X POST https://api.featherhq.com/v1/knowledge-base/search \
   -H "x-api-key: $FEATHER_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "query": "How do I reset my password?",
-    "kb_ids": ["kb_01hx4mno5pqrstuvwxyz0001"],
-    "limit": 5
-  }'
+  -H 'Content-Type: application/json' \
+  -d "{\"query\":\"How long do I have to return an unused item?\",\"kb_ids\":[\"$KB_ID\"],\"limit\":3}"
 ```
-</CodeGroup>
+
+Example response, shortened:
 
 ```json
 {
-  "results": [
-    {
-      "chunk_id": "chk_01hx9chunk111111111aaaa",
-      "kb_id": "kb_01hx4mno5pqrstuvwxyz0001",
-      "document_id": "doc_01hx7pdf000000000000002",
-      "document_title": "Product Guide",
-      "source_type": "file",
-      "content": "To reset your password, visit the login page and click 'Forgot password'. Enter your registered email address and follow the link sent to your inbox.",
-      "score": 0.94,
-      "chunk_index": 3
-    },
-    {
-      "chunk_id": "chk_01hx9chunk222222222bbbb",
-      "kb_id": "kb_01hx4mno5pqrstuvwxyz0001",
-      "document_id": "doc_01hx7faq000000000000001",
-      "document_title": "FAQ",
-      "source_type": "text",
-      "content": "Password resets expire after 30 minutes. If your link has expired, request a new one from the login page.",
-      "score": 0.87,
-      "chunk_index": 0
-    }
-  ],
-  "total_results": 2,
+  "results": [{
+    "document_title": "Returns FAQ",
+    "version_id": "ad20d975-27fc-415e-8bce-ae628aafd503",
+    "content": "Return unused items within 30 days of delivery."
+  }],
   "ranking_mode": "global_score",
-  "answerability": {
-    "label": "answerable",
-    "reason_code": "above_high_threshold",
-    "raw_top_score": 0.94,
-    "score_basis": "raw_dotproduct"
-  }
+  "answerability": null
 }
 ```
 
-| Field | Description |
-|---|---|
-| `total_results` | Total candidate count before the flat `results` list is truncated by `limit` |
-| `ranking_mode` | How results were ordered: `global_score`, `reranked`, or `grouped_unranked` |
-| `answerability` | Object describing whether the knowledge base likely contains a sufficient answer. Its `label` is one of `answerable`, `low_confidence`, `not_answerable`, or `unknown`, alongside `reason_code`, `raw_top_score`, and `score_basis`. Present only when the answerability gate is enabled for your org; otherwise `null` |
-| `chunk_id` | Unique ID of the retrieved text chunk |
-| `document_title` | Title assigned during ingestion |
-| `content` | The raw text of the chunk |
-| `score` | Relevance score (hybrid dense/sparse). Higher is more relevant; not a normalized 0–1 cosine |
-
-<Warning>
-  A high `score` means the chunk is semantically similar to the query — not that it's factually correct. Always review new knowledge bases manually before enabling them in production assistants.
-</Warning>
-
----
-
-## What's next?
-
-<Card title="Knowledge Base API Reference" icon="book" href="/api-reference/knowledge-base/create-a-knowledge-base">
-  Full endpoint reference for knowledge bases, ingestion jobs, sources, and search.
-</Card>
+Read the passage itself and check its `version_id` before [mentioning the KB in the agent's prompt](/concepts/agents#activate-tools-and-knowledge-bases). The [search result fields](/concepts/knowledge-bases#read-a-search-result) explain fused rankings, confidence verdicts, and partial outages.

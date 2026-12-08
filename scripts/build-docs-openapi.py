@@ -24,10 +24,22 @@ HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options"}
 HIDE_TAGS = {
     "warm-transfer",        # Twilio voice webhooks (vendor -> us)
     "benchmarking-internal",  # internal benchmarking sweeps
-    "voice-admin",          # /v1/voice/admin org-entitlement upserts (staff-only)
     "voice-capacity-override",  # /v1/internal/voice capacity operational overrides
     "platform-config",      # /v1/internal/platform-config staff config
+    "traces-admin",         # staff switch for an org's conversation traces
+    "onboarding",           # dashboard sign-up and guided-tour state
+    "workflows",            # workflows are not part of the public docs
+    "workflow-playground",  # workflows are not part of the public docs
 }
+# Note: the "voice-admin" tag is NOT hidden as a whole. Its staff routes live
+# under /admin/ (caught by HIDE_PATH_FRAGMENTS) or carry the staff summary
+# marker; /v1/voice/org/entitlements and /v1/voice/org/call-lines are
+# customer-callable and must stay visible.
+
+# Operation summaries that mark a route as Feather-staff-only (require_internal).
+# Matched case-insensitively against `summary` only: some descriptions mention
+# staff for routes that are only conditionally restricted and must stay visible.
+HIDE_SUMMARY_MARKERS = ("feather staff only",)
 
 # Individual operations to hide, keyed by (METHOD, path).
 HIDE_OPERATIONS = {
@@ -36,10 +48,55 @@ HIDE_OPERATIONS = {
     ("GET", "/sms/healthz"),             # health probe
     ("GET", "/health"),                  # health probe
     ("GET", "/ready"),                   # readiness probe
+    # Dashboard session only (require_dashboard_session): an API key can never call these.
+    ("POST", "/v1/identity/api-keys"),
+    ("DELETE", "/v1/identity/api-keys/{key_id}"),
+    ("POST", "/v1/onboarding"),
+    ("POST", "/v1/conversations/test-chat"),
+    ("POST", "/v1/billing/portal"),
+    ("POST", "/v1/billing/payg/card"),
+    ("POST", "/v1/billing/payg/portal"),
+    ("POST", "/v1/billing/payg/topups"),
+    ("PUT", "/v1/billing/payg/auto-topup"),
+    ("POST", "/v1/billing/payg/addons"),
+    # Staff only (require_internal) without the summary marker.
+    ("POST", "/v1/top-questions/runs"),
+    ("GET", "/v1/ask-feather/limits"),
+    ("PUT", "/v1/ask-feather/limits"),
+    # Staff only through an inline `await require_internal(auth)` call.
+    ("POST", "/v1/communication/sip-trunks"),
+    ("PATCH", "/v1/communication/sip-trunks/{sip_trunk_id}"),
+    ("DELETE", "/v1/communication/sip-trunks/{sip_trunk_id}"),
+    # Workflow flow graph on a revision: workflows are not part of the public docs.
+    ("GET", "/v1/assistants/{agent_id}/revisions/{revision_id}/graph"),
+    ("PUT", "/v1/assistants/{agent_id}/revisions/{revision_id}/graph"),
+    ("POST", "/v1/assistants/{agent_id}/revisions/{revision_id}/graph/ops"),
+    # Ask Feather's built-in task list; its path suggests product workflows.
+    ("GET", "/v1/ask-feather/workflows"),
 }
 
 # Any path containing one of these fragments is operational/internal infra.
-HIDE_PATH_FRAGMENTS = ("/_internal/", "/internal/", "/twilio/")
+HIDE_PATH_FRAGMENTS = ("/_internal/", "/internal/", "/twilio/", "/admin/")
+
+SERVERS = [
+    {"url": "https://api.featherhq.com", "description": "Production"},
+    {"url": "https://api-sandbox.featherhq.com", "description": "Sandbox"},
+]
+
+# Order of tag groups in the API Reference tab (voice-first). Tag names stay
+# unchanged because the generated page URLs depend on them. Tags in use but not
+# listed here are appended alphabetically, so a new backend tag never disappears.
+TAG_ORDER = [
+    "assistants", "agent-templates", "voice", "voice-admin", "communication", "campaigns",
+    "extraction-schemas", "extractions", "conversations", "sms", "email", "email-drafts",
+    "webchat", "knowledge-base", "knowledge-base-connectors", "knowledge-base-governance",
+    "knowledge-base-evals", "tools", "integrations", "policies", "hitl", "memory",
+    "personas", "library", "mocks", "scenarios", "sim_suites", "simulation_runs", "evals",
+    "analytics", "knowledge-gap-analytics", "top-questions", "sessions",
+    "conversation-exports", "notifications", "webhooks", "identity", "audit",
+    "conversation-retention", "privacy", "billing", "model-router", "mcp-chat",
+    "ask-feather",
+]
 
 
 def should_hide(method: str, path: str, op: dict) -> bool:
@@ -49,6 +106,9 @@ def should_hide(method: str, path: str, op: dict) -> bool:
     if (method.upper(), path) in HIDE_OPERATIONS:
         return True
     if any(frag in path for frag in HIDE_PATH_FRAGMENTS):
+        return True
+    summary = (op.get("summary") or "").lower()
+    if any(marker in summary for marker in HIDE_SUMMARY_MARKERS):
         return True
     return False
 
@@ -116,9 +176,15 @@ def main() -> int:
         if not any(m.lower() in HTTP_METHODS for m in item):
             del paths[path]
 
-    # Trim the top-level tag list to only tags still in use.
-    if "tags" in spec:
-        spec["tags"] = [t for t in spec["tags"] if t.get("name") in used_tags]
+    # Write the tag list in TAG_ORDER (Mintlify orders groups by it), keeping
+    # any upstream tag metadata and only tags still in use.
+    existing = {t.get("name"): t for t in spec.get("tags", [])}
+    ordered = [t for t in TAG_ORDER if t in used_tags]
+    ordered += sorted(used_tags - set(TAG_ORDER))
+    spec["tags"] = [existing.get(name, {"name": name}) for name in ordered]
+
+    # Only public hosts in the playground (the export also adds localhost).
+    spec["servers"] = SERVERS
 
     # Customers use the API key only; drop the other auth schemes entirely.
     schemes = spec.get("components", {}).get("securitySchemes")

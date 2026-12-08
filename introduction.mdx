@@ -1,76 +1,46 @@
 ---
-title: "Feather: AI-Powered Customer Experience API"
+title: "Feather: voice AI agents API"
 sidebarTitle: "Introduction"
-description: "Feather is a unified customer experience platform. Build AI assistants, ingest knowledge, and run conversations across chat, voice, SMS, and email — all through one API."
+description: "Build agents that answer and place phone calls, run outbound campaigns, and handle chat, SMS, and email."
 ---
 
-Feather gives you a complete API to build and deploy AI-powered customer experience workflows. Create intelligent assistants backed by your knowledge base, run conversations across every channel, and continuously evaluate and improve performance — all from a single, unified platform.
+With Feather, you can give an agent a phone number to answer, call a customer from your application, or enroll contacts in a scheduled outbound campaign. To hear your agent before connecting a number, start a browser call.
 
 <CardGroup cols={2}>
   <Card title="Quickstart" icon="rocket" href="/quickstart">
-    Make your first API call and run your first conversation in under 5 minutes.
+    Create an agent and talk to it using your browser microphone.
   </Card>
-  <Card title="Authentication" icon="key" href="/authentication">
-    Learn how to create API keys and authenticate every request.
+  <Card title="Outbound campaigns" icon="calendar" href="/guides/outbound-campaigns">
+    Schedule calls, enroll a contact, and read their results.
   </Card>
-  <Card title="Build an assistant" icon="robot" href="/guides/build-your-first-assistant">
-    Create your first AI assistant with a knowledge base and custom tools.
+  <Card title="Voice calls" icon="phone" href="/guides/voice-calls">
+    Connect a phone number, place a call, and configure transfers.
   </Card>
-  <Card title="API Reference" icon="code" href="/api-reference/assistants/list-assistants-cursor-paginated">
-    Explore all endpoints, parameters, and response shapes.
+  <Card title="API reference" icon="code" href="/api-reference/assistants/list-assistants-cursor-paginated">
+    Explore endpoints, starting with the agents in your organization.
   </Card>
 </CardGroup>
 
 ## What you can build
 
-Feather's platform API covers the full stack of customer experience automation:
+- **Phone and browser agents.** Answer inbound calls, dial out, or talk in a browser. On the phone, an agent can detect voicemail, make a warm or cold transfer, or transfer an inbound call immediately. See [Voice calls](/guides/voice-calls).
+- **Outbound campaigns.** Set the agent and delay for each step. Use the outcome of one call to decide whether to retry or move on. See [Outbound campaigns](/guides/outbound-campaigns).
+- **Post-call extraction.** Define the fields you need, such as a requested callback time, on the agent revision. Read the structured result for each conversation. See [Post-call extraction](/guides/post-call-extraction).
+- **Answers from your documents.** Ingest `file` and `text` items or sync Notion, Google Drive, S3, and Confluence. [Activate knowledge bases and tools](/concepts/agents#activate-tools-and-knowledge-bases) by mentioning them in the agent's prompt. [Integrations](/guides/connect-an-integration) include Slack, custom MCP servers, Notion, Google Drive, Confluence, Cal.com, Twilio, email, and YouCanBookMe.
+- **Other channels.** Embed [webchat](/guides/webchat-widget), send and receive [SMS](/guides/sms-channel), or connect an [email mailbox](/guides/email-channel).
+- **Call quality and reporting.** [Evaluate](/guides/evaluations) how an agent handles a scenario and use [analytics](/concepts/analytics) to compare call outcomes or find questions the agent couldn't answer.
 
-<CardGroup cols={3}>
-  <Card title="Assistants" icon="brain" href="/concepts/assistants">
-    Create versioned assistants with system prompts, knowledge bases, tools, and policies.
-  </Card>
-  <Card title="Knowledge bases" icon="database" href="/concepts/knowledge-bases">
-    Ingest documents from files, URLs, Notion, Google Drive, and S3 — then search semantically.
-  </Card>
-  <Card title="Multi-channel" icon="comments" href="/concepts/channels">
-    Handle conversations over chat, voice, SMS, and email in a unified session model.
-  </Card>
-  <Card title="Voice calls" icon="phone" href="/guides/voice-calls">
-    Build outbound and inbound voice assistants with STT/TTS, warm transfers, and voicemail detection.
-  </Card>
-  <Card title="Integrations" icon="plug" href="/guides/connect-an-integration">
-    Connect Slack, Notion, Google Drive, and custom MCP servers to give assistants real-world tools.
-  </Card>
-  <Card title="Evaluations" icon="chart-bar" href="/guides/evaluations">
-    Run simulation suites and model-judge evaluators to measure and improve assistant quality.
-  </Card>
-</CardGroup>
+## Key terms
 
-## How it works
-
-<Steps>
-  <Step title="Authenticate">
-    Create an API key in your organization settings. Include it as `x-api-key: <key>` on every request.
-  </Step>
-  <Step title="Create an assistant">
-    `POST /v1/assistants` with a name and system prompt, then activate a revision. Add knowledge bases and custom tools to power its responses.
-  </Step>
-  <Step title="Start a conversation">
-    `POST /v1/conversations` to open a session, then `POST /v1/conversations/{id}/turns` to send messages. Stream responses in real time with the `/turns/stream` endpoint.
-  </Step>
-  <Step title="Monitor and improve">
-    Use built-in analytics, evaluators, and knowledge-gap detection to continuously improve your assistants over time.
-  </Step>
-</Steps>
-
-## Base URL
-
-All API requests target the sandbox environment:
-
-```
-https://api-sandbox.featherhq.com
-```
+| Term | Meaning |
+| --- | --- |
+| Agent | The AI actor you configure. Its API resource is `/v1/assistants`. |
+| Revision | A version of an agent's configuration. Activate a revision to make it the default for new calls. |
+| Conversation | One interaction with an end user. A voice call has a `session_id` you can use to read the conversation. |
+| Campaign | An ordered set of outbound calling steps with a schedule. Each step names its own agent. |
+| Enrollment | One contact's progress through a campaign. |
+| Disposition | A call outcome, such as `no_answer`, that a campaign can use to choose the next step. |
 
 <Note>
-  Contact Feather to provision your production environment credentials. All examples in these docs use the sandbox base URL.
+  Examples use the production base URL, `https://api.featherhq.com`. For sandbox testing, use `https://api-sandbox.featherhq.com`. See [Authentication](/authentication) for API keys and permissions.
 </Note>

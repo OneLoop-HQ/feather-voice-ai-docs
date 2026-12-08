@@ -1,230 +1,74 @@
 ---
-title: Authenticate Requests to the Feather Platform API
-sidebarTitle: Authentication
-description: Create and manage API keys for Feather. Pass your key in the x-api-key header on every request.
+title: "Authenticate API requests"
+sidebarTitle: "Authentication"
+description: "Use an organization API key from your server, check its permissions, and handle rate limits."
 ---
 
-Feather authenticates every API request using API keys that you create and manage inside your organization. There are no session cookies or OAuth flows required — include your key on every request and Feather verifies your identity, organization membership, and permission scopes automatically.
+Create and revoke API keys in the Feather dashboard under **Settings > API keys**. Keys begin with `cx_live_`. Copy the full key when you create it; Feather doesn't show it again. Keep it in a server-side secret store, not in a browser, mobile app, or source repository.
 
-## Passing Your API Key
+## Check your key
 
-Pass your key in the `x-api-key` request header on every request. This is the only supported authentication method — Feather does not accept Bearer tokens, session cookies, or OAuth credentials.
+Set `FEATHER_API_KEY` in your server environment. Send it in the `x-api-key` header. `GET /v1/identity/whoami` tells you which organization, role, and permissions the key has:
 
-<CodeGroup>
-
-```bash x-api-key Header
-curl https://api-sandbox.featherhq.com/v1/identity/whoami \
-  -H 'x-api-key: fth_live_xxxxxxxxxxxxxxxxxxxx'
+```bash
+curl https://api.featherhq.com/v1/identity/whoami \
+  -H "x-api-key: $FEATHER_API_KEY"
 ```
 
-</CodeGroup>
+<Note>
+  Examples use production. For sandbox requests, use `https://api-sandbox.featherhq.com` instead.
+</Note>
 
-<Tip>
-  API keys do not expire by default. If you need time-bounded access — for
-  example for a contractor or a CI pipeline — set the `expires_at` field when
-  you create the key.
-</Tip>
+REST also accepts Bearer authentication for dashboard sessions. [MCP](/guides/connect-mcp) supports OAuth tokens for the MCP endpoint; those tokens do not authenticate REST requests.
 
----
+## Roles and scopes
 
-## Creating an API Key
+A key acts as its owner in one organization. The owner's current role (`org:admin`, `org:developer`, `org:operator`, or `org:viewer`) sets the maximum permissions. A nonempty `scopes` list narrows the key to the intersection of those scopes and the role's permissions. An empty list inherits the role's permissions.
 
-Call `POST /v1/identity/api-keys` to create a new key. You can optionally assign a list of permission `scopes` and an expiry date.
+Use the `permissions` array from `whoami` rather than inferring access from the role name. A `401` means Feather couldn't authenticate the request: check for a missing, expired, or revoked key. A `403` means the caller lacks access to that operation.
 
-<Warning>
-  The `plain_text_key` value is returned **only once**, at creation time. Copy
-  it to a secure secret store immediately. Feather never exposes the full key
-  again — you can only see its prefix afterward.
-</Warning>
+## List your organization's keys
 
-<Steps>
-  <Step title="Send the creation request">
-    POST to `/v1/identity/api-keys` with a JSON body that includes a human-readable `name`. Add `scopes` and `expires_at` if needed.
+`GET /v1/identity/api-keys` requires `api_keys:read`. It returns a JSON array, including inactive keys, newest first. Use `key_prefix` to identify the key without exposing its secret. `is_active` shows whether it was revoked; check `expires_at` for expiry.
 
-    <CodeGroup>
-
-    ```bash Create API Key
-    curl -X POST https://api-sandbox.featherhq.com/v1/identity/api-keys \
-      -H 'x-api-key: fth_live_xxxxxxxxxxxxxxxxxxxx' \
-      -H 'Content-Type: application/json' \
-      -d '{
-        "name": "my-app-key",
-        "scopes": ["conversations:read", "conversations:manage", "assistants:read"],
-        "expires_at": "2026-01-01T00:00:00Z"
-      }'
-    ```
-
-    </CodeGroup>
-
-  </Step>
-  <Step title="Store the plain-text key immediately">
-    The response includes a `plain_text_key` field containing the full secret. Save it to your environment variables or secrets manager before you close the response.
-
-    ```json Response (201 Created)
-    {
-      "id": "ak_01hwqz3k9fmxp7v2brgnte8cja",
-      "name": "my-app-key",
-      "plain_text_key": "fth_live_4T8zQrVnLwJpKsYdXcMbUeAoHiFgNt",
-      "key_prefix": "fth_live_4T8z",
-      "scopes": ["conversations:read", "conversations:manage", "assistants:read"],
-      "is_active": true,
-      "last_used_at": null,
-      "expires_at": "2026-01-01T00:00:00Z",
-      "created_at": "2025-01-15T10:32:00Z"
-    }
-    ```
-
-  </Step>
-</Steps>
-
-### Request Body Fields
-
-<ParamField body="name" type="string" required>
-  A human-readable label for the key. Useful for identifying which application or team member owns it.
-</ParamField>
-
-<ParamField body="scopes" type="string[]">
-  An optional list of permission scopes that limit what the key can do. Omitting this field grants the key all permissions available to your organization role.
-</ParamField>
-
-<ParamField body="expires_at" type="string (ISO 8601)">
-  An optional expiry timestamp in ISO 8601 format (e.g. `2026-01-01T00:00:00Z`). The key becomes inactive after this time. Omit to create a non-expiring key.
-</ParamField>
-
-### API Key Response Schema
-
-<ResponseField name="id" type="string (UUID)">
-  Unique identifier for the API key. Use this to list or revoke the key later.
-</ResponseField>
-
-<ResponseField name="name" type="string">
-  The human-readable label you provided at creation.
-</ResponseField>
-
-<ResponseField name="plain_text_key" type="string">
-  The full secret key value. **Present only in the creation response.** Store it immediately — Feather will never return it again.
-</ResponseField>
-
-<ResponseField name="key_prefix" type="string">
-  The first few characters of the key (e.g. `fth_live_4T8z`). Shown in listing endpoints so you can identify which key is which without exposing the full secret.
-</ResponseField>
-
-<ResponseField name="scopes" type="string[]">
-  The permission scopes assigned to this key.
-</ResponseField>
-
-<ResponseField name="is_active" type="boolean">
-  `true` while the key is usable. Becomes `false` after the key is revoked or its `expires_at` time has passed.
-</ResponseField>
-
-<ResponseField name="last_used_at" type="string (ISO 8601) | null">
-  The timestamp of the most recent authenticated request made with this key. `null` if the key has never been used.
-</ResponseField>
-
-<ResponseField name="expires_at" type="string (ISO 8601) | null">
-  The expiry time you set at creation, or `null` if the key has no expiry.
-</ResponseField>
-
-<ResponseField name="created_at" type="string (ISO 8601)">
-  The timestamp when the key was created.
-</ResponseField>
-
----
-
-## Listing and Revoking Keys
-
-### List All Keys
-
-Retrieve all active API keys in your organization. The response includes `key_prefix` so you can identify each key without exposing the full secret.
-
-<CodeGroup>
-
-```bash List API Keys
-curl https://api-sandbox.featherhq.com/v1/identity/api-keys \
-  -H 'x-api-key: fth_live_xxxxxxxxxxxxxxxxxxxx'
+```bash
+curl https://api.featherhq.com/v1/identity/api-keys \
+  -H "x-api-key: $FEATHER_API_KEY"
 ```
 
-</CodeGroup>
+Example response:
 
-```json Response (200 OK)
-{
-  "data": [
-    {
-      "id": "ak_01hwqz3k9fmxp7v2brgnte8cja",
-      "name": "my-app-key",
-      "key_prefix": "fth_live_4T8z",
-      "scopes": ["conversations:read", "conversations:manage", "assistants:read"],
-      "is_active": true,
-      "last_used_at": "2025-01-20T08:14:32Z",
-      "expires_at": "2026-01-01T00:00:00Z",
-      "created_at": "2025-01-15T10:32:00Z"
-    },
-    {
-      "id": "ak_01hx4m8rtnbqe0wjyp5vugc3sf",
-      "name": "ci-pipeline",
-      "key_prefix": "fth_live_9Kc2",
-      "scopes": ["assistants:read"],
-      "is_active": true,
-      "last_used_at": "2025-01-21T03:00:11Z",
-      "expires_at": null,
-      "created_at": "2025-01-10T09:00:00Z"
-    }
-  ]
-}
+```json
+[
+  {
+    "id": "2245adb1-788d-4dc2-ab39-8578a19dd222",
+    "name": "reporting",
+    "key_prefix": "cx_live_abcdefgh",
+    "scopes": ["conversations:read"],
+    "is_active": true,
+    "last_used_at": null,
+    "expires_at": null,
+    "created_at": "2026-08-01T12:00:00Z"
+  }
+]
 ```
-
-### Revoke a Key
-
-Send a `DELETE` request with the key's `id` to permanently revoke it. Revocation is immediate — any in-flight request using that key after this point will receive a `401` error.
-
-<CodeGroup>
-
-```bash Revoke API Key
-curl -X DELETE https://api-sandbox.featherhq.com/v1/identity/api-keys/ak_01hwqz3k9fmxp7v2brgnte8cja \
-  -H 'x-api-key: fth_live_xxxxxxxxxxxxxxxxxxxx'
-```
-
-</CodeGroup>
-
-A successful revocation returns `204 No Content` with an empty response body.
-
----
 
 ## Rate limits
 
-Feather applies a per-organization rate limit across the API — **6,000 requests per minute**. The limit is shared by every key in the organization, not per key.
+The default organization limit is 6,000 requests per minute, shared across its keys. Some operations also have their own caps. A route cap does not raise the organization limit.
 
-When you exceed it, Feather returns `429 Too Many Requests`. Back off and retry after a short delay; batch or space out high-volume workloads to stay under the limit.
+| Operation | Additional default cap |
+| --- | --- |
+| `POST /v1/voice/outbound` | 60,000 requests per minute; instant test dials also have a cap of 200 per hour |
+| `POST /v1/conversations/exports` | 30 requests per hour |
+| `POST /v1/campaigns/{campaign_id}/exports` | 30 requests per hour |
 
-```json 429 Too Many Requests
-{
-  "error": "rate_limited",
-  "message": "Organization rate limit exceeded. Retry after a short delay."
-}
-```
+When a limit is reached, Feather returns `429 Too Many Requests`. Wait at least the number of seconds in the `Retry-After` header before retrying. For example:
 
----
+```http
+HTTP/1.1 429 Too Many Requests
+Retry-After: 5
+Content-Type: application/json
 
-## Error Responses
-
-### 401 — Authentication Required
-
-Returned when the API key is missing, malformed, revoked, or expired.
-
-```json 401 Authentication Required
-{
-  "error": "authentication_required",
-  "message": "No valid API key was provided. Pass your key in the x-api-key header."
-}
-```
-
-### 400 — Bad Request
-
-Returned when the request body is missing required fields or contains an invalid value (for example, a malformed `expires_at` timestamp).
-
-```json 400 Bad Request
-{
-  "error": "bad_request",
-  "message": "The value provided for 'expires_at' is not a valid ISO 8601 datetime string."
-}
+{"error":"RATE_LIMIT_EXCEEDED","message":"Rate limit exceeded on bucket(s) default. Retry in 5s."}
 ```

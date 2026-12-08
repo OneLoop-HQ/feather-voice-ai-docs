@@ -32,41 +32,55 @@
             ]
           },
           {
+            "group": "Voice and Outbound",
+            "pages": [
+              "guides/voice-calls",
+              "guides/outbound-campaigns",
+              "guides/post-call-extraction",
+              "guides/outbound-calling-controls"
+            ]
+          },
+          {
             "group": "Core Concepts",
             "pages": [
-              "concepts/assistants",
-              "concepts/knowledge-bases",
+              "concepts/agents",
               "concepts/conversations",
               "concepts/channels",
+              "concepts/knowledge-bases",
               "concepts/memory",
-              "concepts/workflows",
               "concepts/policies",
-              "concepts/privacy",
               "concepts/analytics"
             ]
           },
           {
             "group": "Guides",
             "pages": [
-              "guides/build-your-first-assistant",
-              "guides/ingest-documents",
+              "guides/build-your-first-agent",
               "guides/run-a-conversation",
-              "guides/human-in-the-loop",
+              "guides/ingest-documents",
               "guides/connect-an-integration",
               "guides/connect-mcp",
               "guides/evaluations",
               "guides/mocks",
+              "guides/webhooks",
               "guides/notifications",
               "guides/export-conversations"
             ]
           },
           {
-            "group": "Channels",
+            "group": "Other Channels",
             "pages": [
               "guides/webchat-widget",
-              "guides/voice-calls",
               "guides/sms-channel",
               "guides/email-channel"
+            ]
+          },
+          {
+            "group": "Account and Compliance",
+            "pages": [
+              "concepts/privacy",
+              "guides/audit-log",
+              "guides/billing"
             ]
           }
         ]
@@ -83,5 +97,23 @@
       "label": "Get API Access",
       "href": "https://featherhq.com"
     }
-  }
+  },
+  "redirects": [
+    {
+      "source": "/concepts/assistants",
+      "destination": "/concepts/agents"
+    },
+    {
+      "source": "/guides/build-your-first-assistant",
+      "destination": "/guides/build-your-first-agent"
+    },
+    {
+      "source": "/guides/human-in-the-loop",
+      "destination": "/concepts/conversations"
+    },
+    {
+      "source": "/concepts/workflows",
+      "destination": "/concepts/agents"
+    }
+  ]
 }

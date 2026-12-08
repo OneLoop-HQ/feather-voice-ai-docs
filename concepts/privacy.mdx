@@ -1,100 +1,59 @@
 ---
-title: "Privacy & Data Protection"
+title: "Privacy and data retention"
 sidebarTitle: "Privacy"
-description: "Scrub PII, set audio-recording policies, and retain conversation data on your terms. Feather gives you organization-wide controls plus an audit trail."
+description: "Configure PII scrubbing, choose what happens to call recordings, and set a deletion deadline for closed conversations."
 ---
-
-Feather gives you organization-wide control over how sensitive data is detected, redacted, retained, and deleted. Privacy settings apply across text conversations, memory, and voice audio, and every scrub is recorded in an audit trail.
 
 ## PII scrubbing
 
-Feather detects and redacts personally identifiable information using [Presidio](https://microsoft.github.io/presidio/). Configure it on the org privacy config with `GET`/`PUT /v1/privacy/config`:
+Read `GET /v1/privacy/config` before changing the organization's privacy settings. `PUT /v1/privacy/config` replaces the whole configuration: `audio_retention_policy` is required and omitted fields revert to defaults. For example, this configuration scrubs phone numbers, email addresses, payment card numbers, and an internal account ID pattern:
 
 ```json
 {
   "pii_scrubbing_enabled": true,
-  "audio_retention_policy": "raw",
-  "scrub_types": ["PHONE_NUMBER", "EMAIL_ADDRESS", "CREDIT_CARD"],
-  "score_threshold": 0.4,
+  "scrub_types": ["phone_number", "email_address", "credit_card"],
   "custom_deny_patterns": [
-    { "name": "internal_id", "regex": "ACME-\\d{6}", "replacement_label": "INTERNAL_ID", "score": 0.9 }
+    {"name": "account_id", "regex": "ACME-\\d{6}", "replacement_label": "ACCOUNT_ID"}
   ],
-  "custom_allow_patterns": [
-    { "name": "public_sku", "regex": "SKU-\\d+" }
-  ]
+  "custom_allow_patterns": [],
+  "score_threshold": 0.4,
+  "supported_languages": ["en", "es"],
+  "default_language": "en",
+  "language_detection_enabled": true,
+  "audio_retention_policy": "redacted",
+  "audio_redaction_fill": "silence"
 }
 ```
 
-| Field | Purpose |
-|---|---|
-| `scrub_types` | The Presidio entity types to detect (e.g. `PHONE_NUMBER`, `EMAIL_ADDRESS`) |
-| `score_threshold` | Minimum detector confidence to redact (default `0.4`) |
-| `custom_deny_patterns` | Your own regexes to always redact |
-| `custom_allow_patterns` | Regexes to suppress false positives |
+`score_threshold` sets a minimum confidence for judged entities. Custom deny patterns always redact matches, regardless of that threshold. Use `custom_allow_patterns` to suppress false positives. When language detection is off or fails, Feather uses `default_language`; it must be one of your `supported_languages`.
 
-<Note>
-  `PUT /v1/privacy/config` replaces the **entire** configuration, so send every
-  field you want to keep — omitted fields reset to their defaults.
-  `audio_retention_policy` is required on every request (see
-  [Audio-recording policy](#audio-recording-policy) below).
-</Note>
-
----
+<Warning>
+  The `conversation.session.completed` [webhook](/guides/webhooks) captures the transcript before scrubbing. Its recipient can receive unredacted personal information even when you enable scrubbing.
+</Warning>
 
 ## Audio-recording policy
 
-For voice calls, the org privacy config also controls whether call **audio** is retained and in what form via `audio_retention_policy`:
+| `audio_retention_policy` | What happens to call audio |
+| --- | --- |
+| `no_audio` | Feather does not capture or store a recording. |
+| `raw` | Feather stores the original audio. |
+| `redacted` | Feather blocks playback until redaction finishes and replaces detected spans with `silence` or `tone_1khz`, according to `audio_redaction_fill`. |
 
-| Policy | Behavior |
-|---|---|
-| `no_audio` | No recording is captured or stored |
-| `raw` | Full audio is stored and playable |
-| `redacted` | PII spans in the audio are muted (with silence or a 1 kHz `audio_redaction_fill` tone); playback is blocked until redaction completes |
+`redacted` requires scrubbing and at least one detector in `scrub_types` or `custom_deny_patterns`. The recording keeps the policy in effect at capture; changing it does not alter existing recordings. See [Voice calls](/guides/voice-calls) for playback.
 
-<Warning>
-  `redacted` requires PII scrubbing to be enabled with at least one detector.
-  The policy is pinned when the audio is captured, so changing it later does not
-  retroactively alter existing recordings.
-</Warning>
+## Conversation retention
 
----
+`GET /v1/conversation-retention` reports the organization's deletion setting. Deletion is off by default. To set a deadline for conversations that close after you save the setting:
 
-## Data retention
-
-Control how long conversation data lives with **retention policies** (`/v1/retention-policies`). A policy sets how many days to keep turns and sessions and how to remove them:
-
-```json
-{
-  "name": "Standard 90-day",
-  "turn_retention_days": 90,
-  "session_retention_days": 365,
-  "archive_strategy": "soft_delete",
-  "is_default": true
-}
+```bash
+curl -X PUT https://api.featherhq.com/v1/conversation-retention \
+  -H "x-api-key: $FEATHER_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"delete_after_days": 90}'
 ```
 
-Your organization's `is_default` policy is attached to new conversations automatically, and an expiry is stamped when each conversation closes. With no default policy, nothing is deleted — retention is opt-in. `archive_strategy` is `soft_delete` or `hard_delete`.
+`PUT /v1/conversation-retention` with `{"delete_after_days": null}` turns deletion off and cancels pending conversation deadlines. It does not restore deleted data. The response also reports `cold_archive` and `extraction_retention_days`; you cannot set either here. Without a conversation deletion deadline, extracted data has its own retention period.
 
-Knowledge-base documents have their own governance and retention controls (version governance status, retention policy, and a retrieval audit log) under `/v1/knowledge-base/...`.
+## Audit records
 
----
-
-## Audit trail
-
-Every scrub event is recorded. Query it with:
-
-- `GET /v1/privacy/audit-logs` — individual scrub events, filterable by time, `source` (`conversation_turn`, `memory_sync`, `voice_call`), and entity type.
-- `GET /v1/privacy/audit-stats` — aggregate detection counts and trends, bucketed by hour or day.
-
----
-
-## Next steps
-
-<CardGroup cols={2}>
-  <Card title="Voice calls" icon="phone" href="/guides/voice-calls">
-    Set the audio-recording policy and fetch redacted playback URLs.
-  </Card>
-  <Card title="Memory" icon="brain" href="/concepts/memory">
-    Read and delete the durable facts Feather stores about your users.
-  </Card>
-</CardGroup>
+`GET /v1/privacy/audit-logs` lists PII scrub events; `GET /v1/privacy/audit-stats` summarizes them. For organization activity, query `GET /v1/audit/events`. The [audit log guide](/guides/audit-log) covers exports, legal holds, audit retention, and the `audit:read` and `audit:manage` permissions.

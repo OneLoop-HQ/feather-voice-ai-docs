@@ -1,0 +1,40 @@
+---
+title: "Query and export the audit log"
+sidebarTitle: "Audit log"
+description: "Find changes to a resource, export audit records, and manage legal holds and retention."
+---
+
+Use the audit log to find who changed a resource and when. All organization roles have `audit:read` for event queries and exports. Only admins have `audit:manage`, which is required even to list legal holds or audit retention policies. A scoped API key must also grant the relevant permission.
+
+## Find an event
+
+`GET /v1/audit/filter-options` lists modules and event types you can query. To investigate a single resource, substitute its UUID in this request:
+
+```bash
+curl -G https://api.featherhq.com/v1/audit/events \
+  -H "x-api-key: $FEATHER_API_KEY" \
+  --data-urlencode "resource_id=$RESOURCE_ID" \
+  --data-urlencode 'limit=50'
+```
+
+`GET /v1/audit/events` always searches a bounded window. Omit `from` and `to` for the last 30 days, or supply timestamps. Feather clamps windows longer than 31 days and sets `window_truncated` when it does. Add `module` or `event_type` to narrow the search. Pass `next_cursor` as `cursor` with the same filters to read the next page.
+
+Feather audits event queries too: each query records the filters and result count. The event feed omits these access records; export the `audit_governance` records if you need them.
+
+## Export records
+
+1. Call `GET /v1/audit/export-options` to find exportable `spec_keys` (audit data sets) and event types. These can differ from the event feed's filter options.
+2. Call `POST /v1/audit/exports` with `spec_keys`, `window_start`, and `window_end`. Optionally narrow the export with `event_types`. The supported `format` is `parquet`. The response is `202` with a job `id`.
+3. Poll `GET /v1/audit/exports/{job_id}`. Once `state` is `succeeded`, call `GET /v1/audit/exports/{job_id}/download` for download links.
+
+`GET /v1/audit/exports` lists recent jobs. Use `GET /v1/audit/exports/history` for cursor-paginated history.
+
+## Preserve records or set retention
+
+To place a legal hold, send `matter_id` and `reason` to `POST /v1/audit/legal-holds`. Include `spec_key` to preserve one data set; omit it for an organization-wide hold. `GET /v1/audit/legal-holds` lists active holds by default. To release one, send `release_reason` to `POST /v1/audit/legal-holds/{hold_id}/release`.
+
+Read existing policies with `GET /v1/audit/retention-policies`. To set a retention period, send `spec_key` and `total_retention_days` to `PUT /v1/audit/retention-policies`. Include `event_type` to apply it only to that event type. A policy can extend retention but cannot shorten it below Feather's minimum. Remove a policy with `DELETE /v1/audit/retention-policies/{policy_id}`.
+
+To configure deletion of conversations rather than audit records, see [Conversation retention](/concepts/privacy#conversation-retention).
+
+[Audit export API reference](/api-reference/audit/create-export)
