@@ -1,112 +1,77 @@
 ---
-title: "Embed the Webchat Widget on Your Site"
-sidebarTitle: "Webchat Widget"
-description: "Create an embeddable chat widget backed by a Feather assistant, verify your domains, and drop it onto any web page with a single script tag."
+title: "Embed a webchat widget"
+sidebarTitle: "Webchat widget"
+description: "Bind a public-facing agent to a widget, allow your website to embed it, and verify your domain for browser voice."
 ---
 
-The webchat widget puts a Feather assistant on your website as a chat bubble — no backend of your own required. You create a widget, allow-list the domains it may run on, and embed a small loader script. Widget conversations are ordinary `chat` conversations on the `webchat_widget` surface.
+A widget lets visitors chat with an agent on your website. Configure it from your server with your API key. The embed script uses a separate public key.
+
+<Warning>
+  Bind only an agent that's safe for anonymous visitors. The widget does not remove any tools or knowledge bases the agent has activated. Use a separate agent if your existing one can access private documents or take actions that require authentication.
+</Warning>
 
 ## Create a widget
 
-Create a widget bound to an assistant (or a team). The `theme`, `copy`, `behavior`, and `limits` objects are free-form configuration for appearance and behavior.
+Set `AGENT_ID` to your public-facing agent's UUID. Create the widget and save its `id` as `WIDGET_ID`:
 
 ```bash
-curl -X POST https://api-sandbox.featherhq.com/v1/webchat/widgets \
-  -H "x-api-key: <your_api_key>" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "Website Support",
-    "agent_id": "<agent_id>",
-    "theme": { "primary_color": "#0A0A0A" },
-    "copy": { "welcome": "Hi! How can we help?" }
-  }'
+curl -X POST https://api.featherhq.com/v1/webchat/widgets \
+  -H "x-api-key: $FEATHER_API_KEY" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"Website support\",\"agent_id\":\"$AGENT_ID\"}"
 ```
 
-```json Response
+Shortened response:
+
+```json
 {
-  "id": "wgt_01hxm2n3pr5qs8t0",
-  "name": "Website Support",
-  "agent_id": "<agent_id>",
-  "public_key": "wpk_live_8fJ2kQ...",
-  "kill_epoch": 0,
+  "id": "21a995f0-385f-436e-bae7-7a86dbe172b5",
+  "organization_id": "b6638ae3-dce3-4220-99a7-51e1b1f0a718",
+  "name": "Website support",
   "is_enabled": true,
+  "agent_id": "214498bc-2aef-4779-8425-60fd0007040c",
+  "public_key": "wk_live_0123456789abcdef012345",
+  "kill_epoch": 0,
+  "theme": {}, "copy": {}, "behavior": {}, "limits": {},
   "domains": []
 }
 ```
 
-The `public_key` is safe to expose in the browser — it identifies the widget without granting API access.
+## Allow your website
 
----
+Add the hostname where you'll embed the widget. The browser enforces the allow-list through the iframe's `frame-ancestors` content security policy. Chat works on an exact allowed hostname without DNS verification.
 
-## Allow-list your domains
+```bash
+curl -X POST "https://api.featherhq.com/v1/webchat/widgets/$WIDGET_ID/domains" \
+  -H "x-api-key: $FEATHER_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"hostname":"example.com","include_subdomains":true}'
+```
 
-The widget only runs on domains you verify. Add a domain, then prove ownership with a DNS TXT record.
+For subdomain coverage or browser voice, verify ownership. Publish the returned `verification_token` as the value of a DNS TXT record at `_feather-webchat.example.com` (replace `example.com` with the hostname you added). Save the domain response's `id` as `DOMAIN_ID`, then check the record:
 
-<Steps>
-  <Step title="Add the domain">
-    ```bash
-    curl -X POST https://api-sandbox.featherhq.com/v1/webchat/widgets/<widget_id>/domains \
-      -H "x-api-key: <your_api_key>" \
-      -H "Content-Type: application/json" \
-      -d '{ "hostname": "example.com", "include_subdomains": true }'
-    ```
+```bash
+curl -X POST "https://api.featherhq.com/v1/webchat/widgets/$WIDGET_ID/domains/$DOMAIN_ID/verify" \
+  -H "x-api-key: $FEATHER_API_KEY"
+```
 
-    The response returns a `verification_token` to publish as a DNS TXT record on the hostname.
-  </Step>
-  <Step title="Verify ownership">
-    After adding the TXT record, ask Feather to check it:
-
-    ```bash
-    curl -X POST \
-      https://api-sandbox.featherhq.com/v1/webchat/widgets/<widget_id>/domains/<domain_id>/verify \
-      -H "x-api-key: <your_api_key>"
-    ```
-
-    Once `verification_state` is verified, the widget will load on that domain.
-  </Step>
-</Steps>
-
----
+When `verification_state` is `verified`, `include_subdomains: true` also allows subdomains. For voice on your website, the widget needs both the `verified` trust tier and `behavior.voice_enabled: true`.
 
 ## Embed the loader
 
-Add the loader script to your page and point it at your widget's `public_key`. The loader injects the chat bubble and runs the conversation in a sandboxed iframe.
+Paste this into your page, replacing `YOUR_WIDGET_PUBLIC_KEY` with the widget's `public_key`, not your Feather API key:
 
 ```html
-<script
-  src="https://api-sandbox.featherhq.com/webchat/widget/loader.js"
-  data-public-key="wpk_live_8fJ2kQ..."
-  async
-></script>
+<script src="https://api.featherhq.com/widget/loader.js" data-key="YOUR_WIDGET_PUBLIC_KEY" async></script>
 ```
 
-The browser never sees your API key. The widget mints its own short-lived, origin-checked sessions and enforces your allowed domains and per-widget limits. If you enable the voice test mode in the widget's `behavior` config, the widget can also start a browser voice call.
-
----
-
-## Operate the widget
+## Update or disable a widget
 
 | Action | Endpoint |
-|---|---|
-| Rotate the public key | `POST /v1/webchat/widgets/{id}/rotate-key` |
-| Revoke all live sessions | `POST /v1/webchat/widgets/{id}/kill` (bumps `kill_epoch`) |
-| Update appearance/behavior | `PATCH /v1/webchat/widgets/{id}` |
-| Remove a domain | `DELETE /v1/webchat/widgets/{id}/domains/{domain_id}` |
+| --- | --- |
+| Change appearance or behavior, or set `is_enabled` to `false` | `PATCH /v1/webchat/widgets/{widget_id}` |
+| Remove an allowed hostname | `DELETE /v1/webchat/widgets/{widget_id}/domains/{domain_id}` |
+| Revoke all current browser sessions without replacing the public key | `POST /v1/webchat/widgets/{widget_id}/kill` |
+| Replace the public key and revoke existing sessions | `POST /v1/webchat/widgets/{widget_id}/rotate-key` |
 
-<Note>
-  Disabling the widget, removing a domain, or calling `kill` revokes issued
-  browser sessions. Use `kill` if a `public_key` is ever leaked, then rotate it.
-</Note>
+Disabling the widget cuts off existing sessions. Removing a domain also cuts off sessions that relied on that domain. After rotating the key, update the embed script wherever it appears.
 
----
-
-## Next steps
-
-<CardGroup cols={2}>
-  <Card title="Channels" icon="comments" href="/concepts/channels">
-    How the webchat surface relates to chat, SMS, voice, and email.
-  </Card>
-  <Card title="Build your first assistant" icon="robot" href="/guides/build-your-first-assistant">
-    Create and activate the assistant your widget will talk to.
-  </Card>
-</CardGroup>
+See [Build your first agent](/guides/build-your-first-agent) to configure the agent behind the widget.

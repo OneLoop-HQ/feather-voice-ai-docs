@@ -1,0 +1,55 @@
+---
+title: "Post-call extraction and dispositions"
+sidebarTitle: "Post-call extraction"
+description: "Turn a finished call into typed fields and a business outcome that your application or campaign can use."
+---
+
+Use extraction when you need a fact from a conversation, such as a promised payment date. Use a disposition when you need to classify the outcome, such as whether the borrower agreed to pay. Both belong to an [agent revision](/concepts/agents): the configuration goes live with the revision, and Feather extracts each conversation against the revision it ran on.
+
+## Configure extraction
+
+First check `GET /v1/identity/org/post-session-extraction`. Customer-defined extraction is off by default. To enable it for the organization, send `{"post_session_extraction_enabled":true}` to `PUT /v1/identity/org/post-session-extraction`. Extracted values may contain personal information; request only the fields you need.
+
+Read the current configuration with `GET /v1/assistants/{agent_id}/revisions/{revision_id}/extraction-schema`. The response is `null` if there is none. The following request replaces the whole configuration on your chosen revision. It distinguishes a promise to pay from a conversation with no commitment, and extracts a date only when the borrower supplies one.
+
+```bash
+curl -X PUT "https://api.featherhq.com/v1/assistants/$AGENT_ID/revisions/$REVISION_ID/extraction-schema" \
+  -H "x-api-key: $FEATHER_API_KEY" -H 'Content-Type: application/json' \
+  -d '{
+    "variables": [{
+      "key": "promised_date", "type": "string", "required": false,
+      "description": "The date the borrower explicitly agreed to pay. Omit if not stated."
+    }],
+    "disposition_rules": [
+      {"label":"payment_promised","criteria":"The borrower explicitly commits to making a payment.","actions":[]},
+      {"label":"no_commitment","criteria":"The conversation contains no explicit promise to pay.","actions":[]}
+    ]
+  }'
+```
+
+- A variable has a `key`, `type` (`string`, `integer`, `number`, or `boolean`), and `description`. `required` marks a fact that must be present for a complete result. Use `enum_choices` to restrict a string field.
+- A rule has a `label` and `criteria`. `actions` is optional. An action with `type: "dnc"` blocks future outbound voice and SMS for the contact. Leave actions empty for reporting-only outcomes.
+- For starter rules, read `GET /v1/assistants/{agent_id}/extraction-schemas/templates`. To supply raw JSON Schema instead, send `schema_json` with an optional `disposition_property` naming the outcome field. Do not mix raw schema and builder fields (`variables` or `disposition_rules`) in one request.
+
+Use `DELETE /v1/assistants/{agent_id}/revisions/{revision_id}/extraction-schema` to remove the configuration from that revision.
+
+## Read a call's result
+
+For live calls, subscribe to [`session.extraction.completed`](/guides/webhooks). This notification carries identifiers and status, not the extracted facts. Use its session ID to fetch the latest result:
+
+```bash
+curl "https://api.featherhq.com/v1/conversations/$SESSION_ID/extraction" \
+  -H "x-api-key: $FEATHER_API_KEY"
+```
+
+Read `status` before using `extracted_data`. A `partial` or `validation_failed` result can include `missing_required_fields` or `validation_errors`; for `skipped`, check `skip_reason`. `GET /v1/conversations/{session_id}/extraction/jobs` shows whether the job is still queued or processing.
+
+## Use dispositions in a campaign
+
+`GET /v1/campaigns/available-dispositions` takes an `agent_id` and returns the values a step may use. A `platform` value describes an outcome Feather observes, such as `no_answer`. A `custom` value comes from the step revision's extraction rules, such as `payment_promised`. Put the desired values in the [campaign step's advance or retry lists](/guides/outbound-campaigns); the extraction rule itself does not schedule another call.
+
+Feather withholds a model-extracted `not_interested` or `dnc` when voicemail answered or the customer spoke fewer than two words. The result's `validation_errors` records `disposition_withheld`, and the session uses its telephony outcome instead. An honored `not_interested` blocks that campaign; an honored `dnc` blocks contact across the organization.
+
+For aggregate counts, use `GET /v1/analytics/sessions/disposition-breakdown` and filter by `agent_id` or `campaign_id`.
+
+[Extraction configuration API reference](/api-reference/extraction-schemas/starter-disposition-rule-templates-for-the-rule-builder) · [Extraction results API reference](/api-reference/extractions/get-latest-structured-extraction-for-a-session)

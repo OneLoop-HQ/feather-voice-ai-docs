@@ -1,0 +1,34 @@
+---
+title: "Check billing and usage"
+sidebarTitle: "Billing and usage"
+description: "Read your organization's credit balance, estimate usage costs, and preview capacity changes without making a purchase."
+---
+
+Use an API key with `billing:read` to check billing status:
+
+```bash
+curl https://api.featherhq.com/v1/billing/payg/status \
+  -H "x-api-key: $FEATHER_API_KEY"
+```
+
+`kind` is `payg` for self-serve organizations with prepaid USD credit, or `enterprise` for managed organizations. A managed organization on the `enterprise` billing `profile` can also have a credit balance. Do not treat a `null` balance as zero.
+
+For PAYG, compare `available` (the same as `balance`) with `floor`. New paid work needs enough credit above that floor. `low_balance` indicates that credit is below the notice level, not that work has already stopped. `has_card` indicates whether a card is saved. For a Slack alert, enable [`billing.balance.low`](/guides/notifications).
+
+## Usage, rates, and capacity
+
+| Endpoint | What it tells you |
+| --- | --- |
+| `GET /v1/billing/payg/rates` | Your organization's rates per meter and model tier, excluding zero rates. |
+| `GET /v1/billing/payg/usage` | Estimated daily cost by meter at current rates. Filter by inclusive UTC dates `start` and `end`. The balance reflects actual charges; the estimate is not an invoice. |
+| `GET /v1/billing/payg/plan` | Included and purchased knowledge base slots and call lines, their prices, and the renewal date. One PAYG phone or browser call uses one line from admission until close. |
+| `POST /v1/billing/payg/addons/preview` | Quote a change without buying it. Send `kb_slots` or `call_lines` as the desired number of extra units beyond the included allowance, not the increment to buy. |
+| `GET /v1/billing/payg/payments` | Invoices for top-ups and add-ons, newest first. |
+
+## When paid work stops
+
+A paid operation that cannot be funded returns `402 INSUFFICIENT_FUNDS`. If your `floor` is zero, paid work stops at zero; use the returned floor rather than hardcoding a cutoff. You can still edit agents and access existing data. `409 BILLING_NOT_READY` means paid work cannot start yet; check billing status. `503 BILLING_UNAVAILABLE` means the billing service is unavailable.
+
+For top-ups, saved cards, auto top-up, add-on changes, and the billing portal, use **Settings > Billing** in the dashboard.
+
+[Billing status API reference](/api-reference/billing/pay-as-you-go-billing-status-for-the-organization)

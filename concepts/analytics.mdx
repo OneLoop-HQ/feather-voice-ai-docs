@@ -1,60 +1,50 @@
 ---
-title: "Analytics: Measure Everything Your Assistants Do"
+title: "Analyze calls, campaigns, and conversations"
 sidebarTitle: "Analytics"
-description: "Feather exposes read-only analytics across sessions, tools, voice, knowledge, model routing, and more — as timeseries, breakdowns, and dashboard summaries."
+description: "Measure call outcomes, investigate knowledge gaps, and find the questions customers ask most often."
 ---
 
-Feather records rich operational data about every conversation, tool call, retrieval, and model invocation, and exposes it through a large family of read-only analytics endpoints under `/v1/analytics`. Use them to build dashboards, monitor quality and cost, and spot regressions.
+Reports under `/v1/analytics` are read-only and scoped to your organization. Use a key with `analytics:read`. Choose the report by what you want to count: a lead can have several calls, and each call can have several turns.
 
-All analytics endpoints are `GET`, org-scoped, and require the `analytics:read` permission. Most support a time range and return either a **timeseries**, a **breakdown**, or a rolled-up **dashboard** summary.
+## Campaign and call outcomes
 
-## Analytics domains
+For a weekly [campaign](/guides/outbound-campaigns) review, fetch the summary, outcome breakdown, and performance over time in one request:
 
-<CardGroup cols={2}>
-  <Card title="Sessions" icon="comments">
-    `/v1/analytics/sessions` — volume, channel mix, resolution and first-response time, escalation rate, turn depth.
-  </Card>
-  <Card title="Tools" icon="wrench">
-    `/v1/analytics/tools` — invocation counts, latency, error and retry rates, reliability rankings per tool.
-  </Card>
-  <Card title="Voice" icon="phone">
-    `/v1/analytics/voice` — call volume, answer rate, outcomes, and warm-transfer performance.
-  </Card>
-  <Card title="Knowledge" icon="database">
-    `/v1/analytics/knowledge` — retrieval volume, top documents, ingestion and freshness metrics.
-  </Card>
-  <Card title="Model router" icon="microchip">
-    `/v1/analytics/model-router` — cost by model, provider, assistant, and operation; latency, TTFT, fallbacks, and cache savings.
-  </Card>
-  <Card title="Policies" icon="shield-halved">
-    `/v1/analytics/policies` — violation rates, action breakdowns, and monitor-mode rollout tracking.
-  </Card>
-  <Card title="Integrations & mocks" icon="plug">
-    `/v1/analytics/integrations` and `/v1/analytics/mocks` — connection health, invocation success, and mock match rates.
-  </Card>
-  <Card title="Memory" icon="brain">
-    `/v1/analytics/memory` — memory coverage and ingestion over time.
-  </Card>
-</CardGroup>
+```bash
+curl -G https://api.featherhq.com/v1/analytics/campaigns/dashboard \
+  -H "x-api-key: $FEATHER_API_KEY" \
+  --data-urlencode "campaign_id=$CAMPAIGN_ID" \
+  --data-urlencode 'range=7d'
+```
 
----
+| Question | Endpoint |
+| --- | --- |
+| How many leads did we dial or connect with? | `GET /v1/analytics/campaigns/summary` |
+| How many leads reached each business outcome? | `GET /v1/analytics/campaigns/outcome-breakdown` |
+| How did call volume and answer rate change? | `GET /v1/analytics/campaigns/performance-timeseries` |
+| Which [dispositions](/guides/post-call-extraction) did individual sessions receive? | `GET /v1/analytics/sessions/disposition-breakdown`. Pass `start_date` and `end_date`; optionally filter by `agent_id`, `campaign_id`, or `direction`. |
 
-## Knowledge gaps
+## Other operational reports
 
-Beyond usage metrics, Feather clusters unanswered or low-confidence questions into **knowledge gaps** so you know what content to add. Query them under `/v1/knowledge-gaps`: a summary, the clusters themselves, per-cluster evidence and lifecycle (owner, status), and document-health signals.
+| Measure | Endpoint |
+| --- | --- |
+| New sessions over time, split by channel | `GET /v1/analytics/sessions/volume-timeseries` |
+| Terminated call volume or outbound warm-transfer success | `GET /v1/analytics/voice/volume-timeseries`, `GET /v1/analytics/voice/warm-transfers/summary` |
+| Failed tool invocations by error category | `GET /v1/analytics/tools/reliability/error-breakdown` |
+| Knowledge retrieval and document freshness | `GET /v1/analytics/knowledge/dashboard` |
+| Model token usage by model | `GET /v1/analytics/model-router/tokens/breakdown` |
+| Policy actions taken versus actions in monitor mode | `GET /v1/analytics/policies/action-breakdown` |
+| Integration success rates or mock match rates | `GET /v1/analytics/integrations/summary`, `GET /v1/analytics/mocks/summary` |
+| Memory ingestion, coverage, and recall | `GET /v1/analytics/memory/dashboard` |
 
----
+## Investigate knowledge gaps
 
-## Using the data
+Use `GET /v1/knowledge-gaps/turn-assessments/summary` with `start_date` and `end_date` to see how many turns had a knowledge gap and what denominator each metric uses. Filter by `agent_id` to focus on one agent. Use `GET /v1/knowledge-gaps/turn-assessments` to inspect the findings and `GET /v1/knowledge-gaps/sessions/{session_id}/turn-assessments` to see the verdicts for one conversation. These reads need `knowledge_gap:read`.
 
-The analytics surface is broad — one endpoint per metric and view — so the fastest way to find what you need is the API reference. Each endpoint documents its exact query parameters (time range, bucket granularity, filters) and response shape.
+To find recurring gaps rather than individual turns, use `GET /v1/knowledge-gaps/clusters`. Inspect a cluster with `GET /v1/knowledge-gaps/clusters/{cluster_id}` before deciding which [knowledge base](/concepts/knowledge-bases) to update.
 
-<Card title="Analytics API reference" icon="chart-bar" href="/api-reference/analytics/per-channel-comparison-of-session-volume-and-quality">
-  Browse every analytics endpoint, its filters, and its response schema.
-</Card>
+## Find top questions
 
-<Note>
-  Analytics endpoints are read-only reporting views. To act on data — retry a
-  tool, re-run an evaluation, purge a conversation — use the corresponding
-  feature API.
-</Note>
+Feather enables top-question reports per organization and agent. With `top_questions:read`, call `GET /v1/top-questions/assistants` to list eligible agents. Pass `agent_id` to `GET /v1/top-questions/latest` for the latest completed report and the newest run's status. If no report has finished, `latest_completed` is `null`.
+
+Use `GET /v1/top-questions/rows/{row_id}/conversations` to see the conversations behind a question. For previous reports, list `GET /v1/top-questions/runs` and read `GET /v1/top-questions/runs/{run_id}`.

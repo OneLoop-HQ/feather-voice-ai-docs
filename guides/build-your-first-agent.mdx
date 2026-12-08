@@ -1,0 +1,99 @@
+---
+title: "Build your first agent"
+description: "Create a support agent that can answer return-policy questions and look up an order, then activate and try its first revision."
+---
+
+Build an agent with two sources of information: a knowledge base for return policies and an HTTP tool for current order status. You'll need a [Feather API key](/authentication), `curl`, `jq`, and a read-only order endpoint you control. Use test orders for this walkthrough. If you don't have an endpoint yet, [create a mock](/guides/mocks).
+
+## Create a knowledge base
+
+Run the examples in one Bash shell with `FEATHER_API_KEY` set. Save the new knowledge base's `id`:
+
+```bash
+KB_ID=$(curl -fsS -X POST https://api.featherhq.com/v1/knowledge-base/knowledge-bases \
+  -H "x-api-key: $FEATHER_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Return policies","description":"Published return and exchange terms"}' | jq -er .id)
+```
+
+The knowledge base starts empty. [Ingest a return policy](/guides/ingest-documents) and wait for ingestion to finish before asking the agent about it.
+
+## Register an order lookup tool
+
+Replace the example URL with your order endpoint. Keep `{{order_id}}` in the URL: Feather substitutes the `order_id` argument when the agent calls the tool.
+
+```bash
+TOOL_ID=$(curl -fsS -X POST https://api.featherhq.com/v1/tools \
+  -H "x-api-key: $FEATHER_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "lookup_order",
+    "description": "Read the current status of a test order by order ID.",
+    "tool_type": "api_call",
+    "configuration": {
+      "url": "https://orders.example.com/orders/{{order_id}}",
+      "method": "GET",
+      "variables": [{"name": "order_id", "type": "str", "required": true, "description": "Order ID supplied by the customer"}]
+    }
+  }' | jq -er .id)
+```
+
+If your endpoint requires credentials, put them in `configuration.headers` with `secure: true`, not in the prompt. For a phone lookup, a tool can also use `{{feather.customer_phone}}` instead of asking the model for the caller's number. If the number is missing, as it is in chat, Feather will not send that request. A phone number is not proof of identity.
+
+## Create the agent and activate its resources
+
+Put both IDs in the `system_prompt` as mentions. The optional `resource_settings` entry tells the agent when to use the knowledge base. See [Activate tools and knowledge bases](/concepts/agents#activate-tools-and-knowledge-bases) for the other mention types.
+
+```bash
+AGENT=$(curl -fsS -X POST https://api.featherhq.com/v1/assistants \
+  -H "x-api-key: $FEATHER_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d @- <<JSON
+{
+  "name": "Order support",
+  "system_prompt": "Answer return questions with @kb:$KB_ID. For order status, ask for the order ID and use @api:$TOOL_ID. If you cannot find the answer, say so.",
+  "resource_settings": {
+    "kb:$KB_ID": {"instruction": "Use these terms for return eligibility and deadlines."}
+  }
+}
+JSON
+)
+AGENT_ID=$(jq -er .agent.id <<<"$AGENT")
+REVISION_ID=$(jq -er .agent_revision.id <<<"$AGENT")
+```
+
+The agent has an initial revision, but no active revision yet. Confirm that Feather resolved both resources before making it live:
+
+```bash
+curl -fsS "https://api.featherhq.com/v1/assistants/$AGENT_ID/revisions/$REVISION_ID/resources" \
+  -H "x-api-key: $FEATHER_API_KEY" | jq '{assistant, findings}'
+```
+
+## Activate and try the revision
+
+```bash
+curl -fsS -X POST "https://api.featherhq.com/v1/assistants/$AGENT_ID/revisions/$REVISION_ID/activate" \
+  -H "x-api-key: $FEATHER_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"activation_reason":"Initial order support release"}'
+```
+
+You can now [talk to the agent in a browser call](/quickstart) without binding a phone number. To check the same prompt in a chat, open a live conversation and send one question. Use your own end-user identifier in `org_external_end_user_id`:
+
+```bash
+CONVERSATION_ID=$(curl -fsS -X POST https://api.featherhq.com/v1/conversations \
+  -H "x-api-key: $FEATHER_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d "{\"assistant_id\":\"$AGENT_ID\",\"org_external_end_user_id\":\"order-demo-customer\"}" | jq -er .id)
+
+curl -fsS -X POST "https://api.featherhq.com/v1/conversations/$CONVERSATION_ID/turns" \
+  -H "x-api-key: $FEATHER_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"user_message":"How long do I have to return an item?"}'
+```
+
+Compare the answer with the policy you ingested. To exercise the other resource, send another turn with an order ID your test endpoint recognizes. See [Run a conversation](/guides/run-a-conversation) to read the transcript and close the session.
+
+## Change the agent without changing the live revision
+
+`PATCH /v1/assistants/{agent_id}/revisions/{revision_id}` updates any non-archived revision in place, including the active one. To stage a change, call `POST /v1/assistants/{agent_id}/revisions` with the current `based_on_revision_id`. Patch that new revision, keep the mentions in any replacement prompt, then activate it when ready. Save the `version` from each PATCH and send it as `base_version` on your next edit so a concurrent change returns `409` instead of being overwritten.

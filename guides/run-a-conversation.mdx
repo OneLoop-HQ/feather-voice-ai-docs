@@ -1,305 +1,118 @@
 ---
-title: "Run Multi-Turn Conversations with a Feather Assistant"
-sidebarTitle: "Run Conversation"
-description: "Open a conversation, send user messages, stream assistant responses, poll for operator replies, and close the session — with full code examples."
+title: "Run a chat conversation"
+sidebarTitle: "Run a conversation"
+description: "Start a live chat with an agent, send or stream a turn, and read the conversation transcript."
 ---
 
-The Feather conversation API is built around **conversations** — stateful sessions that track the full message history, context variables, and lifecycle for a single end-user interaction. Within a conversation you can send synchronous turns, stream tokens over SSE for real-time UIs, poll for operator replies during a human handoff, and retrieve a paginated transcript at any time. This guide walks through each operation with working examples.
-
----
+Use this guide to run chat from your server with an active [agent](/concepts/agents) and a Feather API key. Keep the key on your server. To speak to the agent instead, use [Voice calls](/guides/voice-calls).
 
 ## Create a conversation
 
-Open a conversation by binding an assistant and identifying the end user. Creating a conversation over the API always produces a `chat`, `live` session — `channel` and `surface` are assigned by Feather, not set by you.
+Replace the example `assistant_id` with your agent's ID. Send exactly one identity for the customer: an existing `end_user_id`, or your own stable `org_external_end_user_id`. The API finds or creates the end user for the latter.
 
-<CodeGroup>
-```bash cURL
-curl -X POST https://api-sandbox.featherhq.com/v1/conversations \
+```bash
+curl -X POST https://api.featherhq.com/v1/conversations \
   -H "x-api-key: $FEATHER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "assistant_id": "agt_01hx3k2mz9vbqwerty123456",
-    "org_external_end_user_id": "customer-42"
+    "assistant_id": "7131cdec-c17a-4b82-8a10-18bc6afe0c71",
+    "org_external_end_user_id": "customer-42",
+    "external_id": "support-case-1042",
+    "subject": "Change an appointment"
   }'
 ```
-</CodeGroup>
+
+Example response, shortened:
 
 ```json
 {
-  "id": "ses_01hxabc987654321fedcba00",
-  "end_user_id": "usr_01hvbp4nrtemk6wjq8xcgdfy2s",
+  "id": "da45303b-26d8-41ad-ae30-131dd21c01bf",
+  "assistant_revision_id": "b1e09ec8-ecb0-47bb-a55c-8d2bc1c9581e",
   "channel": "chat",
   "surface": "direct_api",
-  "assistant_id": "agt_01hx3k2mz9vbqwerty123456",
-  "assistant_revision_id": "rev_01hx3k9pq7rstuv234567890",
-  "status": "active",
   "session_type": "live",
-  "created_at": "2026-05-14T12:00:00Z"
+  "status": "active"
 }
 ```
 
-| Field | Notes |
-|---|---|
-| `assistant_id` | The assistant to run. Bind a team instead with `team_id` + `team_revision_id` — never both. |
-| `org_external_end_user_id` | Your own stable identifier for the user. Feather get-or-creates an end user for it. Pass an existing `end_user_id` instead if you have one. |
-| `external_id` | Optional thread key — reuse it to resume a thread, or send a new value to open a concurrent one. |
+Set `CONVERSATION_ID` to the returned `id` for the following calls. The agent's active revision is the default; pass `assistant_revision_id` on create to pin a specific revision. Optional `context_variables` seed the session alongside the revision's `variable_defaults`. An unknown variable or a value that cannot be converted to its declared type returns `422`.
 
-<Tip>
-  Pass a `context_variables` object in the request body to seed the conversation
-  with pre-known data — for example, `{"customer_name": "Alex", "account_tier": "premium"}`.
-  These values are available to the assistant's prompt and tools.
-</Tip>
+Use `metadata` for your own labels, `tool_input_overrides` for session-specific tool inputs, and `ttl_seconds` for the idle timeout. These settings apply only at creation. Repeating the request for the same open `external_id` resumes the original chat without changing its settings. See [thread keys](/concepts/conversations#identify-the-person-and-the-thread).
 
----
+## Send a turn
 
-## Send turns (synchronous)
-
-For standard request/response flows, post a turn and wait for the full reply.
-
-<CodeGroup>
-```bash cURL
-curl -X POST https://api-sandbox.featherhq.com/v1/conversations/ses_01hxabc987654321fedcba00/turns \
+```bash
+curl -X POST "https://api.featherhq.com/v1/conversations/$CONVERSATION_ID/turns" \
   -H "x-api-key: $FEATHER_API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{
-    "user_message": "I need help with my order #12345"
-  }'
+  -d '{"user_message": "Can I move my appointment?"}'
 ```
-</CodeGroup>
+
+Example turn response, shortened:
 
 ```json
 {
-  "turn_id": "trn_01hxbcd111222333444aaaa",
-  "conversation_id": "ses_01hxabc987654321fedcba00",
-  "text": "I'd be happy to help with order #12345! Let me look that up for you right now.",
+  "turn_id": "8e604f18-be36-4d77-ad3d-c73c62bbdb75",
+  "text": "What day would work for you instead?",
   "session_status": "active",
-  "message_seqs": [2, 3],
+  "message_seqs": [0, 1],
   "ended": false
 }
 ```
 
-| Field | Description |
-|---|---|
-| `turn_id` | Unique identifier for this turn |
-| `text` | The assistant's final reply |
-| `session_status` | Current status (`active`, `awaiting_approval`, `waiting_for_human`, `closed`, …) |
-| `message_seqs` | Sequence numbers of the messages written this turn — order by `seq`, not timestamp |
-| `ended` | `true` if the assistant closed the conversation this turn |
+Display `text` and order messages by `seq`, not timestamp. `ended: true` means the agent ended the session during this turn. To continue an open chat, send the next `user_message` to the same conversation.
 
-<Note>
-  If `session_status` becomes `waiting_for_human` or `awaiting_approval`, stop
-  sending turns and poll for messages (below) until it returns to `active` or the
-  conversation closes. Set `include_evidence: true` on the request to receive the
-  knowledge-base chunks used to generate the reply.
-</Note>
+The result also identifies the answering and current agents (`answering_assistant_id`, `active_assistant_id`), reports the `path` and `decision_source`, and can include time to first token (`turn_ttft_ms`). If inline knowledge-base sources are enabled for your organization, `sources` lists the sources. To request the evidence behind an answer, send `include_evidence: true` in the turn body.
 
----
+A second turn while the first is running returns `409`. Wait for the first turn to finish before submitting the next message. A terminal conversation returns `422`; start a new thread instead.
 
-## Stream turns (SSE)
+## Stream a turn
 
-For chat UIs where you want to render tokens as they arrive, use the streaming endpoint. It returns a [Server-Sent Events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events) stream with the same request body as the synchronous turn endpoint.
+To display text as it arrives, submit the turn to `POST /v1/conversations/{conversation_id}/turns/stream` **instead of** the synchronous endpoint. The body is the same.
 
-<CodeGroup>
-```bash cURL
-curl -X POST https://api-sandbox.featherhq.com/v1/conversations/ses_01hxabc987654321fedcba00/turns/stream \
+```bash
+curl --no-buffer -X POST "https://api.featherhq.com/v1/conversations/$CONVERSATION_ID/turns/stream" \
   -H "x-api-key: $FEATHER_API_KEY" \
   -H "Content-Type: application/json" \
-  --no-buffer \
-  -d '{
-    "user_message": "What is the status of my order?"
-  }'
+  -d '{"user_message": "Is Friday available?"}'
 ```
 
-```javascript JavaScript
-const response = await fetch(
-  'https://api-sandbox.featherhq.com/v1/conversations/ses_01hxabc987654321fedcba00/turns/stream',
-  {
-    method: 'POST',
-    headers: {
-      'x-api-key': `${process.env.FEATHER_API_KEY}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ user_message: 'What is the status of my order?' }),
-  }
-);
+Read the Server-Sent Events by their `event:` names:
 
-const reader = response.body.getReader();
-const decoder = new TextDecoder();
-let buffer = '';
-
-while (true) {
-  const { done, value } = await reader.read();
-  if (done) break;
-
-  buffer += decoder.decode(value, { stream: true });
-
-  // SSE frames are separated by a blank line; each frame has an
-  // `event:` line and a `data:` line.
-  let sep;
-  while ((sep = buffer.indexOf('\n\n')) !== -1) {
-    const frame = buffer.slice(0, sep);
-    buffer = buffer.slice(sep + 2);
-
-    let eventName = 'message';
-    let data = '';
-    for (const line of frame.split('\n')) {
-      if (line.startsWith('event:')) eventName = line.slice(6).trim();
-      else if (line.startsWith('data:')) data += line.slice(5).trim();
-    }
-    if (!data) continue;
-    const payload = JSON.parse(data);
-
-    if (eventName === 'delta') {
-      process.stdout.write(payload.text); // stream tokens to UI
-    } else if (eventName === 'complete') {
-      console.log('\n\nFull turn:', payload); // final turn object (inline fields)
-    } else if (eventName === 'error') {
-      console.error('Stream error:', payload.error);
-    }
-  }
-}
-```
-</CodeGroup>
-
-**Example SSE stream:**
-
-```
-event: delta
-data: {"text":"Your order "}
-
-event: delta
-data: {"text":"#12345 was "}
-
-event: delta
-data: {"text":"shipped on May 13th and is expected to arrive by May 16th."}
-
-event: complete
-data: {"turn_id":"trn_01hxbcd111222333444bbbb","conversation_id":"ses_01hxabc987654321fedcba00","text":"Your order #12345 was shipped on May 13th and is expected to arrive by May 16th.","active_assistant_id":"agt_01hx3k2mz9vbqwerty123456","session_status":"active","message_seqs":[4,5],"turn_ttft_ms":312,"ended":false}
-```
-
-**Event types** — branch on the SSE `event:` name, not on any field inside the payload:
-
-| SSE `event:` | Data payload |
+| Event | What to do |
 |---|---|
-| `delta` | `{"text": "..."}` — an incremental token to append to the UI |
-| `member` | `{member_id, arrival_source, index}` — a team member became active |
-| `complete` | The final turn object with fields inline — treat this as the source of truth |
-| `error` | `{"error": "...", "retryable": true｜false}` — a fatal error; the stream closes after this event |
+| `delta` | Append the payload's `text` to the reply as it arrives. |
+| `complete` | Use the final turn result, including `text`, `message_seqs`, and `session_status`. |
+| `error` | Read `error` and, if present, `retryable`. Don't treat a partial reply as complete. |
+| `trace.<kind>` | With `?trace=true`, you can receive extra trace frames when tracing is enabled. Keep them separate from reply text. |
 
-<Warning>
-  Always handle the `error` event explicitly. If the stream closes without a
-  `complete` event, assume the turn failed and surface an appropriate message.
-</Warning>
+## Poll for new messages
 
----
+For asynchronous channels such as SMS, use `GET /v1/conversations/{conversation_id}/messages` to read the message tail. Start with `since_seq=-1` to include message zero:
 
-## Poll messages (for async channels and handoffs)
-
-When your assistant is connected to an asynchronous channel (email, SMS) or the conversation is in a human handoff, poll for new messages rather than holding an open HTTP connection.
-
-<CodeGroup>
-```bash cURL
-curl "https://api-sandbox.featherhq.com/v1/conversations/ses_01hxabc987654321fedcba00/messages?since_seq=-1" \
+```bash
+curl "https://api.featherhq.com/v1/conversations/$CONVERSATION_ID/messages?since_seq=-1" \
   -H "x-api-key: $FEATHER_API_KEY"
 ```
-</CodeGroup>
 
-```json
-{
-  "session_status": "waiting_for_human",
-  "next_seq": 7,
-  "messages": [
-    {
-      "seq": 6,
-      "role": "assistant",
-      "content": "I'm connecting you with a support specialist now. Please hold on.",
-      "created_at": "2026-05-14T12:05:00Z"
-    },
-    {
-      "seq": 7,
-      "role": "assistant",
-      "content": "Hi, this is Jamie from support. How can I help you today?",
-      "created_at": "2026-05-14T12:06:45Z"
-    }
-  ]
-}
-```
+The response contains `session_status`, `messages`, `next_seq`, and `has_more`. Each message includes its `id`, `session_id`, `seq`, `role`, `content`, and `created_at`, and can include delivery status and tool results. Use the returned `next_seq` as the next `since_seq`. While `has_more` is true, keep reading without waiting for new activity. An empty page leaves the sequence number unchanged.
 
-Pass `since_seq=-1` on the first request to retrieve every message. On subsequent polls, pass the previous response's `next_seq` to receive only new messages. Both AI replies and human-operator relays arrive on this stream during a handoff.
+## Close the conversation
 
-<Tip>
-  During a handoff, poll every 2–5 seconds while `session_status` is
-  `waiting_for_human`. Once it returns to `active`, the operator has handed
-  control back and you can resume turn-based messaging.
-</Tip>
-
----
-
-## Close a conversation
-
-Signal that the conversation is resolved by closing it. This finalizes the session for memory sync, extraction, and analytics.
-
-<CodeGroup>
-```bash cURL
-curl -X POST https://api-sandbox.featherhq.com/v1/conversations/ses_01hxabc987654321fedcba00/close \
+```bash
+curl -X POST "https://api.featherhq.com/v1/conversations/$CONVERSATION_ID/close" \
   -H "x-api-key: $FEATHER_API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{
-    "reason": "resolved"
-  }'
+  -d '{"reason": "resolved"}'
 ```
-</CodeGroup>
 
-<Note>
-  A conversation **must be closed** before it can be deleted. Attempting to
-  delete a live conversation returns a `409 Conflict`.
-</Note>
-
----
+The response is the updated session. Use a recognized reason such as `resolved`, `unresolved`, `abandoned`, or `user_requested`. The API accepts strings up to 64 characters but records an unrecognized reason as `unknown`. Closing doesn't delete the transcript. `DELETE /v1/conversations/{conversation_id}` rejects an open conversation with `409` and returns `204` on successful deletion.
 
 ## Retrieve the transcript
 
-Fetch a paginated list of messages in a conversation — useful for post-session review, debugging, or exporting logs.
-
-<CodeGroup>
-```bash cURL
-curl "https://api-sandbox.featherhq.com/v1/conversations/ses_01hxabc987654321fedcba00/turns?limit=20" \
+```bash
+curl "https://api.featherhq.com/v1/conversations/$CONVERSATION_ID/turns?limit=20" \
   -H "x-api-key: $FEATHER_API_KEY"
 ```
-</CodeGroup>
 
-```json
-{
-  "turns": [
-    {
-      "seq": 0,
-      "role": "user",
-      "content": "I need help with my order #12345",
-      "created_at": "2026-05-14T12:01:00Z"
-    },
-    {
-      "seq": 1,
-      "role": "assistant",
-      "content": "I'd be happy to help with order #12345! Let me look that up for you right now.",
-      "created_at": "2026-05-14T12:01:02Z"
-    }
-  ],
-  "next_cursor": "dHVybl8wMWh4YmNkMTExMjIyMzMzNDQ0YmJiYg==",
-  "has_more": false
-}
-```
-
-Paginate by passing `cursor=<next_cursor>` and `limit=<n>`. When `has_more` is `false`, you've reached the end of the transcript. For a bulk, encrypted export across many conversations, use [Export Conversations](/guides/export-conversations).
-
----
-
-## What's next?
-
-<CardGroup cols={2}>
-  <Card title="Conversations concept" icon="comment-dots" href="/concepts/conversations">
-    Deep dive into the session model, status lifecycle, and thread keys.
-  </Card>
-  <Card title="Human-in-the-loop" icon="user-check" href="/guides/human-in-the-loop">
-    Handle approvals and operator handoffs during a live conversation.
-  </Card>
-</CardGroup>
+Read the message rows in `turns`. While `has_more` is true, pass `next_cursor` as the next request's `cursor`. Filter by `role`, or set `include_compacted=false` to omit messages folded into the rolling summary. To inspect knowledge-base sources, set `include_evidence=true`. Use `evidence_view=display` for end-user source cards or `evidence_view=full` for inspection. If the transcript endpoint returns `410` for an archived conversation, use [Export conversations](/guides/export-conversations) with the session `id` and its creation date range. The same export can cover many conversations.

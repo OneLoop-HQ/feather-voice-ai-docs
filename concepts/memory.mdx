@@ -1,74 +1,40 @@
 ---
-title: "Memory: Long-Term Facts About Your Users"
-sidebarTitle: "Memory"
-description: "Feather extracts durable facts about each end user and recalls them in future conversations. Memory is backed by an in-house facts store you can read and delete."
+title: "Memory"
+description: "Control what an agent can recall across conversations, inspect facts from a session, and delete stored memory."
 ---
 
-Memory lets your assistants remember durable facts about an end user across conversations — a stated preference, an account detail, a past issue — so every interaction picks up where the last one left off. Feather extracts these facts as conversations close and recalls the relevant ones at the start of future turns.
+Memory stores facts about an end user, such as a preferred contact method. After an eligible conversation closes, Feather extracts facts into its PostgreSQL store. Later conversations in the same organization can recall those facts if they resolve to the same `end_user_id`. Each fact's `source_session_id` identifies the conversation it came from.
 
-<Note>
-  Memory is backed by Feather's **in-house facts store** (PostgreSQL). It is the
-  sole memory backend — there are no third-party memory vendors.
-</Note>
+## Enable or disable memory
 
-## How memory is scoped
+Read the organization setting with `GET /v1/identity/org/memory`. To change it, send `PUT /v1/identity/org/memory` with `{"memory_enabled": true}` or `{"memory_enabled": false}`. The organization and the conversation's pinned [agent revision](/concepts/agents) must both have `memory_enabled` turned on for recall and new ingestion. Disabling memory does not delete existing facts or prevent you from reading them.
 
-Facts are scoped to a **`(organization, end_user)`** pair — one memory thread per person, persisting across individual conversations. When a conversation contributes a fact, Feather records which session it came from (`source_session_id`) for attribution, but the fact itself belongs to the end user, not the session.
+## Inspect facts
 
-Memory is governed by an organization-level toggle. Turn it on or off with `GET`/`PUT /v1/identity/org/memory` (`{ "memory_enabled": true }`). When it's off, no new facts are ingested and recall is suppressed — but existing facts remain readable and deletable.
+`GET /v1/memory/users/{end_user_id}` returns one page of `facts`. Set `limit` to 1–100. If `next_cursor` is not null, pass it unchanged as `cursor` and keep the same `limit` on the next request.
 
-You can also toggle memory per assistant revision with the `memory_enabled` field.
-
----
-
-## Reading memory
-
-| Endpoint | Returns |
-|---|---|
-| `GET /v1/memory/users/{end_user_id}` | All facts for a user (paginated with `limit` + `cursor`) |
-| `GET /v1/memory/sessions/{session_id}/memories` | One session's ingestion outcome and the facts it contributed |
-
-A fact looks like:
+Example final page, shortened:
 
 ```json
 {
-  "id": "fact_01hxk2m3nr5qp4r8xfgt",
-  "fact": "Prefers to be contacted by email, not phone.",
-  "name": "contact_preference",
-  "valid_at": "2026-03-01T12:00:00Z",
-  "invalid_at": null,
-  "source_session_id": "ses_01hxabc987654321fedcba00"
+  "facts": [
+    {
+      "id": "5201296e-f67d-4f7c-8253-a12feab70b26",
+      "fact": "Prefers email for appointment reminders.",
+      "source_session_id": "da45303b-26d8-41ad-ae30-131dd21c01bf"
+    }
+  ],
+  "next_cursor": null
 }
 ```
 
-The session view also reports a `state` of `pending`, `synced`, `skipped`, or `suppressed`, so you can tell whether a conversation's facts have been ingested yet.
+To inspect one conversation instead, read `GET /v1/memory/sessions/{session_id}/memories`. Its `state` mirrors the conversation's `memory_sync_state`: `pending`, `synced`, `skipped`, or `suppressed`. A synced session can contribute no facts. Check `facts_status` before treating an empty result as definitive: `unavailable` means Feather could not read the facts.
 
----
+## Delete derived memory
 
-## Deleting memory
-
-Memory deletion is immediate and scoped to the org and user.
-
-| Endpoint | Effect |
+| To delete | Request |
 |---|---|
-| `DELETE /v1/memory/users/{end_user_id}` | Purge all derived facts for a user (returns `204`) |
-| `DELETE /v1/memory/users/{end_user_id}/facts/{fact_id}` | Delete a single fact |
+| A single fact | `DELETE /v1/memory/users/{end_user_id}/facts/{fact_id}` |
+| All stored facts for that end user in your organization | `DELETE /v1/memory/users/{end_user_id}` |
 
-<Note>
-  Deleting a user's memory removes the derived facts. It is not a full
-  right-to-be-forgotten erasure of the end user's identity and transcripts — for
-  that, use the identity and [privacy](/concepts/privacy) tooling.
-</Note>
-
----
-
-## Next steps
-
-<CardGroup cols={2}>
-  <Card title="Conversations" icon="comment-dots" href="/concepts/conversations">
-    How turns, closing, and post-session processing produce memory.
-  </Card>
-  <Card title="Privacy & data protection" icon="shield-halved" href="/concepts/privacy">
-    Control PII scrubbing and data retention across memory, transcripts, and audio.
-  </Card>
-</CardGroup>
+Both return `204` with no body on success. Neither erases the end user's identity or source transcripts. See [Privacy](/concepts/privacy) for conversation retention and erasure.

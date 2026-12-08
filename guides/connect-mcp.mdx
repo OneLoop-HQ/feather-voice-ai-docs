@@ -1,61 +1,30 @@
 ---
-title: "Connect an MCP Client to Feather"
+title: "Connect an MCP client to Feather"
 sidebarTitle: "Connect MCP"
-description: "Feather exposes its capabilities as a Model Context Protocol server. Connect any MCP client to search knowledge, look up conversations, and manage assistants."
+description: "Connect an external MCP client to Feather with an API key or OAuth, and choose the organization for a tool call."
 ---
 
-Feather is itself a [Model Context Protocol](https://modelcontextprotocol.io) (MCP) server. Any MCP client — Claude, an IDE, or your own agent — can connect to it and use Feather tools to search knowledge bases, look up conversations, list assistants, and more.
+Use Feather's [Model Context Protocol](https://modelcontextprotocol.io) server when you want to work with Feather from an IDE or another MCP client. If you want a Feather agent to use tools hosted on your own server, [connect a custom MCP integration](/guides/connect-an-integration#connect-a-custom-mcp-server) instead.
 
-<Note>
-  This is the reverse of a [custom MCP integration](/guides/connect-an-integration#connect-a-custom-mcp-server),
-  where Feather is the client connecting to *your* MCP server. Here, an external
-  client connects to *Feather's* MCP server.
-</Note>
+## Configure the connection
 
-## Endpoint and transport
+Set your client's transport to Streamable HTTP and its server URL to:
 
-Feather's MCP server is mounted at `/mcp` and speaks streamable HTTP:
-
-```
-https://api-sandbox.featherhq.com/mcp
+```text
+https://api.featherhq.com/mcp
 ```
 
-The tools exposed cover assistants, analytics, conversations, evals, HITL, identity, knowledge bases, knowledge gaps, memory, policies, privacy, runtime, and workflows. Each tool enforces the same org scoping and permissions as the REST API.
+Choose one authentication method:
 
-## Authenticate
+- **API key.** Set the `x-api-key` header to your [Feather API key](/authentication) in the client's secure configuration.
+- **OAuth.** Let your client discover the authorization server and open consent in a browser. An unauthenticated request returns `401` with a `WWW-Authenticate` header pointing to the protected-resource metadata. Feather supports dynamic client registration and accepts the resulting bearer token.
 
-The MCP server accepts the same credentials as the REST API — a bearer token or `x-api-key` header — as well as **OAuth** for clients that support it.
+To bind the connection to a specific end user, send their Feather UUID in `x-end-user-id`. Some tools require that header; others accept an end user ID as an argument. Check the tool description in your client.
 
-- **API key** — configure your client with the header `x-api-key: <your_api_key>`. Simplest for server-to-server clients.
-- **OAuth** — clients that support MCP OAuth can discover the authorization server automatically. An unauthenticated request to `/mcp` returns `401` advertising the protected-resource metadata URL (`/.well-known/oauth-protected-resource`), and the authorization-server metadata lives at `/.well-known/oauth-authorization-server`. Dynamic client registration is supported, and consent is granted interactively.
+## Choose an organization
 
-To scope tool calls to a specific end user, pass an `x-end-user-id` header on the connection.
+An API key is scoped to its organization. With OAuth, one consent can cover multiple organizations. Call `list_my_organizations` to see which ones are available and which is the default. To target a different consented organization for one call, pass its UUID as the tool's `org_id` argument. This doesn't change the default for subsequent calls. Feather checks membership and permissions in the selected organization.
 
-<Warning>
-  Grant only the permissions the client needs. OAuth scopes map to Feather
-  permissions (for example `knowledge_bases:read`, `conversations:read`,
-  `assistants:manage`), and every tool additionally enforces its own permission
-  and org checks.
-</Warning>
+## Discover tools
 
----
-
-## Related in-product assistants
-
-Two related surfaces let you work with Feather conversationally without wiring up your own client:
-
-- **Ask Feather** (`/v1/ask-feather`) — an in-product assistant that builds and edits assistants and answers platform questions. It runs async turns you stream over SSE.
-- **MCP chat** (`/v1/mcp-chat`) — a chat surface whose toolbelt is the Feather MCP server, so you can try the MCP tools directly. List tools with `GET /v1/mcp-chat/tools` and stream a turn with `POST /v1/mcp-chat/stream`.
-
----
-
-## Next steps
-
-<CardGroup cols={2}>
-  <Card title="Connect an integration" icon="plug" href="/guides/connect-an-integration">
-    Connect your own MCP server as a tool source for assistants.
-  </Card>
-  <Card title="Authentication" icon="key" href="/authentication">
-    Create the API key your MCP client will authenticate with.
-  </Card>
-</CardGroup>
+Use your client's tool list to see current names and arguments. For example, you can inspect an agent's dispositions, check a campaign's status, list documents in a knowledge base, or read billing usage. Other tool categories cover conversations, analytics, evaluations, failed transfers, identity, knowledge gaps, memory, platform tools, policies, and privacy. A listed tool still requires its corresponding permission; with OAuth, grant only the scopes the client needs.

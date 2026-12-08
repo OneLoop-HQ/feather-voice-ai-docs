@@ -1,173 +1,59 @@
 ---
-title: "Conversations: Feather's Unified Session Model"
-sidebarTitle: "Conversations"
-description: "A conversation is a continuous session between an end user and an assistant. Every channel — chat, voice, SMS, and email — maps to the same conversation object."
+title: "Conversations"
+description: "Identify a conversation, follow its lifecycle, and read its transcript and results across voice, chat, SMS, and email."
 ---
 
-A conversation is the foundational unit of interaction in Feather. Whether a user chats through your app, speaks to a voice assistant, sends a text, or emails you, Feather represents that session as a single, consistent conversation object. This unified model means your analytics, audit logs, and escalation workflows behave the same way regardless of channel.
+A conversation is one end user's interaction with an agent on one [channel](/concepts/channels). A phone call and a text exchange have separate conversation IDs, even when they belong to the same person. Use the conversation ID to retrieve the transcript, the revision that ran, and the outcome.
 
-## The conversation object
+## Identify the person and the thread
 
-Every conversation carries a consistent set of fields:
+`POST /v1/conversations` gets or creates a live chat for an API key. Send `assistant_id` and exactly one identifier for the customer:
 
-| Field | Type | Description |
+- `end_user_id` references an existing Feather end user in your organization. An unknown ID returns `404`.
+- `org_external_end_user_id` is your stable identifier for the person. Feather finds or creates the matching end user. For an anonymous visitor, persist a token per visitor instead of generating one per request.
+
+Sending both identifiers returns `422`. If you omit both, Feather tries to resolve the authenticated member, not your customer, and returns `422` if it has no caller identity.
+
+`external_id` identifies a **thread**, not the person. Omit it to reuse this end user's open, unkeyed chat on the same surface. To keep separate chats for two support cases, give each case its own `external_id`. Retrying with the same key returns the matching open chat as-is: it does not update `subject`, `metadata`, `context_variables`, `tool_input_overrides`, or `ttl_seconds`. A key held by a closed chat, another end user, or another surface returns `409`. Use a fresh key for a new thread.
+
+## Read the conversation
+
+The create and detail responses use different names for some fields:
+
+| What you need | Create response | `GET /v1/conversations/{conversation_id}` |
 |---|---|---|
-| `id` | string | Unique conversation identifier |
-| `end_user_id` | string | The resolved identity of the user in this session |
-| `channel` | enum | `chat`, `sms`, `voice`, or `email` |
-| `surface` | enum | Where the session runs: `webchat_widget`, `direct_api`, `mcp`, `dashboard`, `simulation`, `phone_line`, or `mailbox` |
-| `status` | enum | Current lifecycle status (see below) |
-| `session_type` | enum | `live`, `test`, or `simulation` |
-| `assistant_id` / `team_id` | string | The assistant or team bound to this conversation |
-| `revision_id` | string | The assistant revision pinned at creation (`team_revision_id` for teams) |
-| `external_id` | string | Optional caller-supplied thread key (see below) |
-| `created_at` / `updated_at` | timestamp | Creation and last-activity times |
+| Agent and pinned revision | `assistant_id`, `assistant_revision_id` | `assigned_agent_id`, `revision_id`, `revision_name`, `revision_version` |
+| Thread key | `external_id` | `external_session_id` |
+| Identity and lifecycle | `id`, `end_user_id`, `channel`, `surface`, `session_type`, `status`, `ttl_expires_at` | Same fields |
+| Creation settings | `subject`, `metadata`, `tool_input_overrides` | `subject`, `metadata`, `context_variables` |
 
-<Note>
-  `channel` and `surface` are assigned by Feather, not set by you. Creating a
-  conversation over the API always produces a `chat` conversation; SMS, voice,
-  and email conversations are created by their channel adapters.
-</Note>
+On create, `ttl_seconds` sets the idle timeout. Omit it for the channel default; `0` disables idle expiration. `ttl_expires_at` is the deadline, not the timeout length.
 
----
+The detail response adds `campaign_id` and `disposition` when applicable. For voice, check `from_number`, `to_number`, `duration_ms`, and `has_recording`. `eval_summary` reports evaluation results when available. `storage_tier` distinguishes `hot` and `cold` storage; `archived_at` and `retention_expires_at` describe the [retention lifecycle](/concepts/privacy).
 
-## Session types
+## Session types and statuses
 
-Feather supports three session types so you can test and simulate behavior without affecting production data:
+`session_type` describes why a conversation exists. API-key chats are `live`. Use the dashboard for test chat, or call `POST /v1/voice/web-call` for a browser voice session of type `test`. [Evaluations](/guides/evaluations) can run scripted `simulation` sessions.
 
-<CardGroup cols={3}>
-  <Card title="live" icon="bolt">
-    A real conversation with a real end user. Counts toward usage and appears in production analytics. Programmatic (API-key) callers can only create `live` sessions.
-  </Card>
-  <Card title="test" icon="flask">
-    A developer session that runs the full assistant stack but is excluded from production dashboards. Created from the dashboard (or the `test-chat` endpoint).
-  </Card>
-  <Card title="simulation" icon="play">
-    A scripted run used by simulation suites to evaluate assistant revisions before you activate them.
-  </Card>
-</CardGroup>
-
-<Tip>
-  To exercise an assistant programmatically without polluting analytics, use a
-  dedicated non-production organization or the dashboard test chat. `POST /v1/conversations`
-  from an API key always creates a `live` session.
-</Tip>
-
----
-
-## Status lifecycle
-
-A conversation moves through a defined set of statuses:
+`status` describes what is happening now:
 
 | Status | Meaning |
 |---|---|
-| `active` | The assistant is processing turns normally. |
-| `waiting_for_human` | The conversation was handed off to a human. The assistant will not respond until the handoff is resolved. |
-| `awaiting_approval` | A policy paused the turn pending a human's approval decision on a tool call or workflow step. |
-| `closed` | The session ended normally. No further turns can be submitted. |
+| `pending_dispatch`, `queued`, `ringing` | A call is waiting for dispatch, queued, or ringing. |
+| `active`, `paused`, `transferred` | The session is in progress, paused, or has transferred the call. |
+| `waiting_for_human`, `awaiting_approval` | Legacy states for a handoff or an approval. |
+| `closed`, `expired`, `error`, `superseded` | Terminal. Sending another turn returns `422`. |
 
-Voice and queued sessions add transient states such as `queued`, `ringing`, `pending_dispatch`, `paused`, and `transferred`. Terminal states are `closed`, `expired`, `error`, and `superseded`. Only non-terminal statuses accept a new turn.
+To end a chat, use `POST /v1/conversations/{conversation_id}/close` with a `reason` such as `resolved`, `unresolved`, or `user_requested`. This is separate from `disposition`, the outcome used for reporting and campaigns.
 
-<Note>
-  When a turn response comes back with `session_status` of `awaiting_approval`
-  or `waiting_for_human`, stop sending new turns and poll
-  `GET /v1/conversations/{id}/messages` until the status returns to `active` or
-  the conversation closes.
-</Note>
+## Turns, transcripts, and results
 
----
+- **Send a chat turn.** `POST /v1/conversations/{conversation_id}/turns` takes a `user_message` and returns the agent's `text` and `session_status`. Request knowledge-base evidence with `include_evidence: true`. The live turn defaults to `evidence_view: "display"`; the `full` view requires `conversations:read`.
+- **Stream instead.** `POST /v1/conversations/{conversation_id}/turns/stream` emits `delta` events, then `complete` on success or `error` on failure. With `?trace=true`, you can also receive `trace.<kind>` events when tracing is enabled. See [Run a conversation](/guides/run-a-conversation) for examples.
+- **Inspect a conversation.** `GET /v1/conversations/{conversation_id}/turns` pages through transcript messages. To inspect execution, read `GET /v1/conversations/{conversation_id}/trace` or `GET /v1/conversations/{conversation_id}/trace/grouped` for steps grouped by turn.
+- **Find other conversations.** `GET /v1/conversations` accepts filters such as `channel`, `status`, `assigned_agent_id`, and `end_user_id`. Pass `next_cursor` as `cursor` to continue. `GET /v1/conversations/stats` gives counts by status and channel; `live_count` counts open sessions, not sessions whose type is `live`.
+- **Read extracted data.** `GET /v1/conversations/{session_id}/extraction` returns the extraction result. To request another run for a closed session, use `POST /v1/conversations/{session_id}/extraction:rerun`. See [Post-call extraction](/guides/post-call-extraction).
 
-## Turns
+## Legacy approvals and handoffs
 
-Each exchange within a conversation is a **turn**. You submit a turn with a single `user_message`, and the assistant produces a reply.
-
-Submit a turn with `POST /v1/conversations/{id}/turns`:
-
-```json Request
-{ "user_message": "Hello, can you help me?" }
-```
-
-The response includes the assistant's `text`, the `session_status`, and `message_seqs` (the sequence numbers of the messages this turn produced). Ordering is by message `seq`, not by timestamp.
-
-<AccordionGroup>
-  <Accordion title="Evidence">
-    Set `include_evidence: true` on the turn request to receive the knowledge-base chunks used to generate the reply. Each evidence entry identifies the source document and chunk. Callers need the `CONVERSATIONS_READ` permission to see the full evidence view.
-  </Accordion>
-  <Accordion title="Streaming">
-    `POST /v1/conversations/{id}/turns/stream` returns a Server-Sent Events stream. You receive `delta` events (token chunks), an optional `member` event when a team member becomes active, a final `complete` event with the full turn result, and an `error` event on failure.
-  </Accordion>
-  <Accordion title="Concurrency">
-    A conversation processes one turn at a time. Submitting a turn while another is in flight returns `409` (retryable) — wait for the first to finish.
-  </Accordion>
-</AccordionGroup>
-
----
-
-## Channels
-
-All four channels map to the same conversation model. The channel determines how messages arrive and how responses are delivered — the session logic is identical.
-
-<CardGroup cols={2}>
-  <Card title="Chat" icon="comments">
-    Create a conversation with `POST /v1/conversations` and submit turns via the API. Powers your web/mobile app and the embeddable webchat widget.
-  </Card>
-  <Card title="SMS" icon="mobile">
-    Feather receives inbound SMS on your configured phone number and sends outbound replies. Each number maps to a conversation per end user.
-  </Card>
-  <Card title="Voice" icon="phone">
-    Inbound and outbound calls are transcribed in real time and answered via TTS. Voice conversations support mid-call transfer to a human.
-  </Card>
-  <Card title="Email" icon="envelope">
-    Inbound emails create or continue a conversation thread; Feather replies from your connected mailbox with full thread history as context.
-  </Card>
-</CardGroup>
-
-See the [Channels](/concepts/channels) concept for how the channel, surface, and identity model fit together.
-
----
-
-## Threads and identity
-
-Every conversation is associated with an `end_user_id`. You control how a conversation resolves to an end user when you create it:
-
-- **`end_user_id`** — reference an existing end user directly. (An unknown ID returns `404`.)
-- **`org_external_end_user_id`** — pass your own stable identifier for the user (a customer ID or an anonymous browser token). Feather get-or-creates an end user for it and bridges it to any existing verified contact (email or phone) for the same person.
-- **Neither** — Feather resolves the authenticated caller as the end user.
-
-### `external_id` — chat thread keys
-
-By default there is one open conversation per end user on a given surface. Pass an `external_id` to run multiple concurrent threads for the same user: a new value opens a new thread, and reusing a value **resumes** that thread (which makes creation idempotent under retries). `external_id` is unique per organization for the life of the row.
-
-<Warning>
-  For anonymous webchat visitors, send a **stable per-visitor token** in
-  `org_external_end_user_id` (for example, a persisted browser ID). A fresh
-  value on every page load mints a new identity and loses conversation history
-  and memory.
-</Warning>
-
----
-
-## Human-in-the-loop states
-
-Two statuses represent human-in-the-loop (HITL) scenarios. Both are managed through the dedicated [HITL API](/guides/human-in-the-loop), not through the conversation endpoints.
-
-### `waiting_for_human`
-
-Set when an assistant requests a handoff (the `request_human_handoff` platform tool, a workflow handoff, or a policy `handoff` action). The conversation appears under `GET /v1/hitl/handoffs`. A human relays messages with `POST /v1/hitl/handoffs/{id}/messages` and ends the handoff with `POST /v1/hitl/handoffs/{id}/resolve`.
-
-### `awaiting_approval`
-
-Set when a policy with the `require_approval` action pauses a tool call. The pending item appears under `GET /v1/hitl/approvals`. A reviewer decides with `POST /v1/hitl/approvals/{id}/decide` (`{"decision": "approve"}` or `{"decision": "deny"}`). On approval the tool call proceeds; on denial the turn is blocked and a safe message is returned.
-
----
-
-## Next steps
-
-<CardGroup cols={2}>
-  <Card title="Run a conversation" icon="comments" href="/guides/run-a-conversation">
-    A hands-on walkthrough of creating a conversation, submitting turns, streaming, and polling.
-  </Card>
-  <Card title="Conversations API reference" icon="code" href="/api-reference/conversations/get-or-create-a-v2-conversation">
-    Full reference for conversation, turn, and read endpoints.
-  </Card>
-</CardGroup>
+New conversations do not pause for human approval or handoff. The approval and handoff endpoints under `/v1/hitl/` remain for historical records. A failed warm transfer is a voice call outcome, not a pending handoff; see [Voice calls](/guides/voice-calls) to look it up.

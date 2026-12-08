@@ -1,81 +1,41 @@
 ---
-title: "Route Notifications to Slack"
+title: "Route notifications to Slack"
 sidebarTitle: "Notifications"
-description: "Get notified when important events happen — evaluation failures, escalations, and more — delivered to your Slack channels with per-type controls."
+description: "Send operational alerts to Slack, customize their delivery, and check why an alert was or was not sent."
 ---
 
-Feather can notify your team when noteworthy events happen — an evaluation fails, a conversation escalates, a tool starts erroring. You choose which event types to enable, where they go, and how they're batched. Delivery is to **Slack** in the current version.
+Notifications send Slack alerts for events such as `eval.failed`, `tool.health.degraded`, and `billing.balance.low`. To send signed events to your application instead, use [Webhooks](/guides/webhooks). Use a key with `notifications:read` to inspect notification settings and `notifications:manage` to change them or send tests.
 
 ## Connect a destination
 
-A destination is a Slack channel Feather posts to, backed by a Slack [integration connection](/guides/connect-an-integration). Discover the channels your Slack app can post to, then create a destination:
+Start with an active [Slack integration connection](/guides/connect-an-integration). Discover channels where the bot can post:
 
 ```bash
-# Discover postable Slack channels
-curl "https://api-sandbox.featherhq.com/v1/notifications/destinations/discover?channel_kind=slack&connection_id=<conn_id>" \
-  -H "x-api-key: <your_api_key>"
-
-# Create a destination
-curl -X POST https://api-sandbox.featherhq.com/v1/notifications/destinations \
-  -H "x-api-key: <your_api_key>" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "channel_kind": "slack",
-    "target_id": "C08ABCDEF",
-    "target_label": "#alerts",
-    "connection_id": "<conn_id>"
-  }'
+curl -G https://api.featherhq.com/v1/notifications/destinations/discover \
+  -H "x-api-key: $FEATHER_API_KEY" \
+  --data-urlencode 'channel_kind=slack' \
+  --data-urlencode "connection_id=$CONNECTION_ID"
 ```
 
-Feather verifies a new destination with a test post before saving it.
+Call `POST /v1/notifications/destinations` with `channel_kind: "slack"`, the discovered `target_id` and `target_label`, and your `connection_id`. Feather sends a test post before saving the destination. Use its returned `id` as `default_destination_id` in `PUT /v1/notifications/settings`.
 
----
+## Enable and route events
 
-## Enable and route event types
-
-Browse the catalog of notification event types with `GET /v1/notifications/types`. Each type has a category, default severity, and payload schema, merged with your org's configuration.
-
-The fastest start is to enable the recommended set:
+`GET /v1/notifications/types` combines the catalog with your organization's settings. Each row includes severity, supported channels, payload and threshold schemas, recommended status, enabled state, delivery mode, rate limit, and resolved destinations. Use `POST /v1/notifications/types/enable-recommended` to enable the starter set, or configure a single type:
 
 ```bash
-curl -X POST https://api-sandbox.featherhq.com/v1/notifications/types/enable-recommended \
-  -H "x-api-key: <your_api_key>"
+curl -X PUT https://api.featherhq.com/v1/notifications/types/eval.failed/config \
+  -H "x-api-key: $FEATHER_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"enabled": true, "severity_override": "warning", "delivery_mode": "immediate", "rate_limit_per_hour": 20}'
 ```
 
-Then tune an individual type — turn it on, adjust severity, batch it, or rate-limit it:
+For batched alerts, set `delivery_mode` to `hourly_digest` or `daily_digest`. To send one event type to a different destination, call `PUT /v1/notifications/routes` with `event_type`, `destination_id`, and `enabled`. With no enabled route, delivery falls back to the default destination. `GET /v1/notifications/settings` reports the default, timezone, quiet hours, and digest send time.
 
-```bash
-curl -X PUT https://api-sandbox.featherhq.com/v1/notifications/types/<event_type>/config \
-  -H "x-api-key: <your_api_key>" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "enabled": true,
-    "severity_override": "high",
-    "delivery_mode": "immediate",
-    "rate_limit_per_hour": 20
-  }'
-```
+## Customize and test a message
 
-`delivery_mode` is `immediate`, `hourly_digest`, or `daily_digest`. Route an event type to a specific destination with `PUT /v1/notifications/routes` (`{ event_type, destination_id, enabled }`); events without a route fall back to your default destination.
+1. Read `GET /v1/notifications/types/{event_type}/template` for the effective template and available variables. Validate candidate slots with `POST /v1/notifications/types/{event_type}/template/validate` and check `valid` in the response. Render a preview with `POST /v1/notifications/types/{event_type}/template/preview`.
+2. Save the override with `PUT /v1/notifications/types/{event_type}/template`. Use `DELETE /v1/notifications/types/{event_type}/template` to return to the default.
+3. Send a `payload` matching the event type to `POST /v1/notifications/types/{event_type}/test-send`. This uses the real delivery path, not a preview. Check `outcome`, `delivered`, and `send_results`.
 
----
-
-## Settings, templates, and testing
-
-- **Settings** — `GET`/`PUT /v1/notifications/settings` set the `default_destination_id`, timezone, quiet hours, and digest send time.
-- **Templates** — customize the message per event type and channel with `GET`/`PUT /v1/notifications/types/{event_type}/template`. Preview and validate before saving with `.../template/preview` and `.../template/validate`.
-- **Test** — fire a real notification synchronously with `POST /v1/notifications/types/{event_type}/test-send`.
-- **Delivery log** — see what was sent (and why something wasn't) with `GET /v1/notifications/delivery-log`.
-
----
-
-## Next steps
-
-<CardGroup cols={2}>
-  <Card title="Evaluations" icon="chart-bar" href="/guides/evaluations">
-    Evaluation failures are a common notification trigger.
-  </Card>
-  <Card title="Connect an integration" icon="plug" href="/guides/connect-an-integration">
-    Connect Slack so notifications have somewhere to go.
-  </Card>
-</CardGroup>
+If an alert does not arrive, filter `GET /v1/notifications/delivery-log` by `event_type` or `outcome` to inspect Feather's delivery decision.

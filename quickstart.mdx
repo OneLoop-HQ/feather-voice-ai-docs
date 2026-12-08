@@ -1,196 +1,124 @@
 ---
-title: Get Started with Feather in Under 5 Minutes
-sidebarTitle: Quickstart
-description: Make your first Feather API call, create an assistant, and run a conversation end-to-end in just a few steps.
+title: "Make your first voice call"
+sidebarTitle: "Quickstart"
+description: "Create an agent, activate a revision, talk to it from your browser, and look up the conversation. No phone number required."
 ---
 
-Get up and running with Feather in minutes. This guide walks you through creating an API key, spinning up your first assistant, and running a conversation end-to-end — no SDKs or dashboards required, just straightforward HTTP requests.
+Build a receptionist that answers a question about opening hours. You'll need a Feather account, a server to hold your API key, and a browser with a microphone. The shell examples use `curl` and `jq`.
 
 <Note>
-  You need a Feather account before you begin. All requests in this guide target
-  the sandbox environment at `https://api-sandbox.featherhq.com`. Contact Feather
-  to provision production credentials.
+  These examples use production. To use the sandbox, set the base URL to `https://api-sandbox.featherhq.com` instead.
 </Note>
 
-<Steps>
+## 1. Check your API key
 
-  <Step title="Create an API key">
-    Every request to the Feather API must include a valid API key. Create one now by posting to `/v1/identity/api-keys`.
+Create a key in the Feather dashboard under **Settings > API keys**, then store it as `FEATHER_API_KEY` in your server environment. Check the organization and permissions returned by `GET /v1/identity/whoami`:
 
-    ```bash Create API Key
-    curl -X POST https://api-sandbox.featherhq.com/v1/identity/api-keys \
-      -H 'Content-Type: application/json' \
-      -H 'x-api-key: <your-bootstrap-or-org-token>' \
-      -d '{"name": "quickstart"}'
-    ```
+```bash
+export FEATHER_API_URL=https://api.featherhq.com
+curl -fsS "$FEATHER_API_URL/v1/identity/whoami" \
+  -H "x-api-key: $FEATHER_API_KEY" | jq '{organization_name, role, permissions}'
+```
 
-    ```json Response (201 Created)
-    {
-      "id": "ak_01hwqz3k9fmxp7v2brgnte8cja",
-      "name": "quickstart",
-      "plain_text_key": "fth_live_4T8zQrVnLwJpKsYdXcMbUeAoHiFgNt",
-      "key_prefix": "fth_live_4T8z",
-      "scopes": [],
-      "is_active": true,
-      "expires_at": null,
-      "created_at": "2026-01-15T10:32:00Z"
-    }
-    ```
+## 2. Create and activate an agent
 
-    <Warning>
-      Copy the `plain_text_key` value now and store it in your environment or
-      secrets manager. Feather returns it **only once** and never exposes the
-      full key again.
-    </Warning>
+`POST /v1/assistants` creates an agent and its first revision. Save both IDs from the response. New agents start with Fast Mode on and use the platform's default voice when it's available.
 
-    For the rest of this guide, replace `<your-key>` in every command with the `plain_text_key` value you just copied.
-  </Step>
+```bash
+agent=$(curl -fsS -X POST "$FEATHER_API_URL/v1/assistants" \
+  -H "x-api-key: $FEATHER_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"name":"Studio receptionist","system_prompt":"You answer calls for Maple Studio. Our hours are Monday through Friday, 9 AM to 5 PM. Answer briefly. If you do not know, say so."}')
+export AGENT_ID=$(jq -er '.agent.id' <<< "$agent")
+REVISION_ID=$(jq -er '.agent_revision.id' <<< "$agent")
+```
 
-  <Step title="Verify your identity">
-    Confirm your key works and check which organization and role it belongs to by calling `GET /v1/identity/whoami`.
+The revision starts inactive. Activate it so new calls can use the agent by ID:
 
-    ```bash Verify Identity
-    curl https://api-sandbox.featherhq.com/v1/identity/whoami \
-      -H 'x-api-key: <your-key>'
-    ```
+```bash
+curl -fsS -X POST "$FEATHER_API_URL/v1/assistants/$AGENT_ID/revisions/$REVISION_ID/activate" \
+  -H "x-api-key: $FEATHER_API_KEY"
+```
 
-    ```json Response (200 OK)
-    {
-      "id": "usr_01hvbp4nrtemk6wjq8xcgdfy2s",
-      "email": "you@example.com",
-      "role": "admin",
-      "organization_id": "org_01hv3qxmpkyndzcwbt8fj6r90e",
-      "kb_clearance_level": 30
-    }
-    ```
+<Tip>
+  To start with a template instead, list `GET /v1/agent-templates`, then use `POST /v1/agent-templates/{template_key}/instantiate` in place of create and activate. The response includes `agent_id` and `revision_id`; the agent is already active and has a sample knowledge base, but no phone number.
+</Tip>
 
-    <Tip>
-      `kb_clearance_level` controls which knowledge-base documents your assistants
-      can retrieve. A higher number means access to more sensitive content tiers.
-      See the [Knowledge Bases](/concepts/knowledge-bases) concept for details.
-    </Tip>
-  </Step>
+## 3. Start a browser call
 
-  <Step title="Create an assistant">
-    An assistant is the AI actor behind your conversations. Create one by posting a name and system prompt. Feather provisions the assistant, an initial revision, and a bound workflow — and returns all three.
+Implement a `POST /api/start-call` route on **your own server**. Restrict it to users allowed to call this agent. Have the route make this request to Feather and return `livekit_url`, `access_token`, and `session_id` to the caller:
 
-    ```bash Create Assistant
-    curl -X POST https://api-sandbox.featherhq.com/v1/assistants \
-      -H 'x-api-key: <your-key>' \
-      -H 'Content-Type: application/json' \
-      -d '{
-        "name": "Support Bot",
-        "description": "Answers customer questions about our product.",
-        "system_prompt": "You are a friendly support assistant. Answer concisely."
-      }'
-    ```
+```bash
+curl -fsS -X POST "$FEATHER_API_URL/v1/voice/web-call" \
+  -H "x-api-key: $FEATHER_API_KEY" -H 'Content-Type: application/json' \
+  -d "{\"agent_id\":\"$AGENT_ID\"}" \
+  | jq '{livekit_url, access_token, session_id}'
+```
 
-    ```json Response (201 Created)
-    {
-      "agent": {
-        "id": "agt_01hx2rp7tqkwn5cbms0evuy4dj",
-        "name": "Support Bot",
-        "active_revision_id": null
-      },
-      "agent_revision": {
-        "id": "rev_01hx2rp7vznlm8fbqt9gscwo3k",
-        "agent_id": "agt_01hx2rp7tqkwn5cbms0evuy4dj"
-      },
-      "workflow_revision_id": "wfr_01hx2rp7wy3nk9dbrs0abcd12"
-    }
-    ```
+<Warning>
+  Never put your Feather API key in the browser. The browser needs only the room credentials. Mint a new token immediately before each call: it expires after five minutes and grants access to that room only.
+</Warning>
 
-    New assistants start **inactive** (`active_revision_id` is `null`). Save `agent.id` and `agent_revision.id` for the next step.
-  </Step>
+Install `livekit-client` in your web app. Call `startCall()` from a button click on a page served over HTTPS or localhost. It asks for the microphone before requesting a token, attaches the agent's audio when it arrives, and releases the microphone on hangup.
 
-  <Step title="Activate the revision">
-    Make the assistant live by activating its initial revision. This points the assistant's `active_revision_id` at that revision so it can serve conversations.
+```javascript
+import { createLocalAudioTrack, Room, RoomEvent, Track } from 'livekit-client';
 
-    ```bash Activate Revision
-    curl -X POST https://api-sandbox.featherhq.com/v1/assistants/agt_01hx2rp7tqkwn5cbms0evuy4dj/revisions/rev_01hx2rp7vznlm8fbqt9gscwo3k/activate \
-      -H 'x-api-key: <your-key>' \
-      -H 'Content-Type: application/json' \
-      -d '{"activation_reason": "quickstart"}'
-    ```
+async function startCall() {
+  const mic = await createLocalAudioTrack();
+  const room = new Room();
+  const audio = document.createElement('div');
+  document.body.append(audio);
+  const cleanup = () => { mic.stop(); audio.remove(); };
 
-    The assistant is now active. There is no separate "publish" step — activating a revision is what makes it live.
-  </Step>
+  try {
+    const response = await fetch('/api/start-call', { method: 'POST' });
+    if (!response.ok) throw new Error(`Could not start call: ${response.status}`);
+    const { livekit_url, access_token, session_id } = await response.json();
 
-  <Step title="Start a conversation">
-    Open a conversation with `POST /v1/conversations`. Reference your assistant with `assistant_id`, and identify the end user with your own stable identifier via `org_external_end_user_id` — Feather creates the end user for you if it doesn't exist yet.
+    room.on(RoomEvent.TrackSubscribed, track => {
+      if (track.kind !== Track.Kind.Audio) return;
+      const player = track.attach();
+      player.controls = true; // Let the caller press play if the browser blocks autoplay.
+      audio.append(player);
+    });
+    room.on(RoomEvent.TrackUnsubscribed, track => track.detach().forEach(el => el.remove()));
+    room.on(RoomEvent.Disconnected, cleanup);
+    await room.connect(livekit_url, access_token);
+    await room.localParticipant.publishTrack(mic);
+    return { session_id, hangUp: () => room.disconnect() };
+  } catch (error) {
+    cleanup();
+    await room.disconnect();
+    throw error;
+  }
+}
+```
 
-    ```bash Start Conversation
-    curl -X POST https://api-sandbox.featherhq.com/v1/conversations \
-      -H 'x-api-key: <your-key>' \
-      -H 'Content-Type: application/json' \
-      -d '{
-        "assistant_id": "agt_01hx2rp7tqkwn5cbms0evuy4dj",
-        "org_external_end_user_id": "quickstart-user-1"
-      }'
-    ```
+Wait for the agent's audio, then ask, "What time do you close on Friday?" Save the returned `session_id` and wire the **Hang up** button to `hangUp()`. You don't need a separate API request to end the call. If you add a live transcript, register a text stream handler for `lk.transcription` before `room.connect()` so you don't miss the greeting.
 
-    ```json Response (201 Created)
-    {
-      "id": "ses_01hxkqm3pj7ftv9rbew5cydnug",
-      "end_user_id": "usr_01hvbp4nrtemk6wjq8xcgdfy2s",
-      "channel": "chat",
-      "surface": "direct_api",
-      "assistant_id": "agt_01hx2rp7tqkwn5cbms0evuy4dj",
-      "assistant_revision_id": "rev_01hx2rp7vznlm8fbqt9gscwo3k",
-      "session_type": "live",
-      "status": "active",
-      "created_at": "2026-01-15T10:36:00Z"
-    }
-    ```
+## 4. Optional: call a phone
 
-    Copy the conversation `id` — you'll need it to send messages. API-key callers always create `chat`, `live` conversations; passing `session_type: test` or `simulation` from an API key returns `422` (those run only from the dashboard).
-  </Step>
+Use a voice-capable number registered in your organization. Set `PHONE_NUMBER_ID` to its UUID and `TO_NUMBER` to your own test phone in E.164 format. Bind the agent to the number once, then place a test call:
 
-  <Step title="Send a message">
-    Send the first user message by posting a turn. Feather runs it through your assistant and returns the reply along with the session status.
+```bash
+curl -fsS -X POST "$FEATHER_API_URL/v1/communication/phone-numbers/$PHONE_NUMBER_ID/channels" \
+  -H "x-api-key: $FEATHER_API_KEY" -H 'Content-Type: application/json' \
+  -d "{\"channel_type\":\"outbound_call\",\"agent_id\":\"$AGENT_ID\"}"
 
-    ```bash Send a Message
-    curl -X POST https://api-sandbox.featherhq.com/v1/conversations/ses_01hxkqm3pj7ftv9rbew5cydnug/turns \
-      -H 'x-api-key: <your-key>' \
-      -H 'Content-Type: application/json' \
-      -d '{
-        "user_message": "Hello, can you help me?"
-      }'
-    ```
+curl -fsS -X POST "$FEATHER_API_URL/v1/voice/outbound" \
+  -H "x-api-key: $FEATHER_API_KEY" -H 'Content-Type: application/json' \
+  -d "{\"from_phone_number_id\":\"$PHONE_NUMBER_ID\",\"to_phone_number\":\"$TO_NUMBER\",\"agent_id\":\"$AGENT_ID\",\"instant\":true}"
+```
 
-    ```json Response (201 Created)
-    {
-      "turn_id": "trn_01hxkqn8sv2gep0qmzr7byft4c",
-      "conversation_id": "ses_01hxkqm3pj7ftv9rbew5cydnug",
-      "text": "Hi there! Absolutely — I'm Support Bot, and I'm here to help. What can I do for you today?",
-      "session_status": "active",
-      "message_seqs": [0, 1],
-      "ended": false
-    }
-    ```
+`instant: true` bypasses the calling-hours window. Use it for a test dial to a consenting recipient. For scheduled outreach, see [Outbound campaigns](/guides/outbound-campaigns).
 
-    You've run your first end-to-end Feather conversation. Branch on `session_status`: while it's `active`, keep sending turns. If it becomes `awaiting_approval` or `waiting_for_human`, poll `GET /v1/conversations/{id}/messages` until it returns to `active` or closes.
-  </Step>
+## 5. Read the result
 
-</Steps>
+Set `SESSION_ID` to the `session_id` from the browser or phone call. After hangup, read its conversation status and recent turns:
 
----
+```bash
+curl -fsS "$FEATHER_API_URL/v1/conversations/$SESSION_ID" \
+  -H "x-api-key: $FEATHER_API_KEY" | jq '{status, channel, session_type, recent_turns}'
+```
 
-## Next steps
-
-Now that you have a working assistant and conversation, explore what else Feather can do.
-
-<CardGroup cols={2}>
-  <Card title="Build a fuller assistant" icon="robot" href="/guides/build-your-first-assistant">
-    Attach a knowledge base and custom tools so your assistant answers grounded in your own data.
-  </Card>
-  <Card title="Ingest your docs" icon="file-import" href="/guides/ingest-documents">
-    Upload files, crawl URLs, or sync from Notion and Google Drive to populate a knowledge base.
-  </Card>
-  <Card title="Stream responses" icon="bolt" href="/api-reference/conversations/run-one-v2-conversation-turn-with-an-sse-response">
-    Use the streaming turns endpoint to deliver low-latency, token-by-token replies.
-  </Card>
-  <Card title="Evaluate quality" icon="chart-bar" href="/guides/evaluations">
-    Run simulation suites and model-judge evaluators to measure and improve performance.
-  </Card>
-</CardGroup>
+The browser call is a `test` conversation; you still get a record of what was said. For the paginated transcript, use `GET /v1/conversations/{conversation_id}/turns`. To customize the voice or connect an inbound number, see [Voice calls](/guides/voice-calls).

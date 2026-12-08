@@ -1,0 +1,64 @@
+---
+title: "Receive webhooks"
+sidebarTitle: "Webhooks"
+description: "Subscribe an HTTPS endpoint to Feather events, verify each delivery, and recover missed updates."
+---
+
+Use webhooks to update your application when a campaign step finishes, a call ends, or a document finishes indexing. For alerts delivered to Slack instead, see [Notifications](/guides/notifications).
+
+## Subscribe an endpoint
+
+Request a short-lived Svix App Portal link for your organization:
+
+```bash
+curl -X POST https://api.featherhq.com/v1/webhooks/portal \
+  -H "x-api-key: $FEATHER_API_KEY"
+```
+
+The response contains `url`, `expires_in_s`, and `read_only`. A key with `webhooks:read` can open the portal; it also needs `webhooks:manage` to change subscriptions. Open the link, register your HTTPS endpoint, select event types, and store the endpoint's signing secret on your server. The portal manages subscriptions, test deliveries, delivery logs, and replay. Use `GET /v1/webhooks/event-catalog` for the event names and sensitivity classes.
+
+## Verify before processing
+
+Pass the **raw request body** and request headers to the [Svix verifier](https://docs.svix.com/receiving/verifying-payloads/why). Do not parse and re-serialize the JSON first. The verifier checks the signature and timestamp using `svix-id`, `svix-timestamp`, and `svix-signature`. It also accepts the `webhook-` header aliases.
+
+```python
+from fastapi import HTTPException, Request
+from svix.webhooks import Webhook, WebhookVerificationError
+
+async def verified_event(request: Request, signing_secret: str) -> dict:
+    try:
+        return Webhook(signing_secret).verify(await request.body(), dict(request.headers))
+    except WebhookVerificationError:
+        raise HTTPException(status_code=401, detail="Invalid webhook signature") from None
+```
+
+Each verified envelope contains `id` (the logical event's UUID), `type`, `api_version`, `occurred_at` (UTC), `org_id`, and the event-specific `data` object. Persist the event before returning `2xx`, then process it asynchronously. Use a unique constraint on the envelope `id`, not the `svix-id` header: retries and portal replays share the original envelope `id`.
+
+## Event catalog
+
+| Event type | When to use it | Sensitivity |
+| --- | --- | --- |
+| `conversation.session.completed` | A session ended. Read its channel, disposition, and transcript. Live sessions only by default. | `pii` |
+| `session.extraction.completed` | A live session's extraction finished. Fetch the extracted values; they are not in the event. | `pii` |
+| `campaign.step.completed` | A step reached its final business disposition. Includes phone numbers, input variables, and extracted output. | `pii` |
+| `campaign.enrollment.held` | Dialing stopped for a lead. A variable hold identifies the field to fix, not its value. | `pii` |
+| `campaign.enrollment.hold_released` | A hold was lifted from a live enrollment. Inspect `release_cause`. | `pii` |
+| `integration.connection.error` | A connection entered an error state. | `non_pii` |
+| `integration.connection.disconnected` | A connection was disconnected. | `non_pii` |
+| `knowledge_base.document.indexed` | A document version finished indexing. | `non_pii` |
+| `knowledge_base.document.failed` | A document version failed indexing. | `non_pii` |
+| `policy.violation.detected` | A policy evaluation detected a violation. | `gated` |
+
+<Warning>
+  The completion webhook can contain an **unredacted transcript**, even when your organization enables PII scrubbing. Protect the endpoint, its logs, and any downstream copies. A long transcript keeps its newest turns and sets `transcript_truncated` to `true`; `transcript` can be `null` if no copy was captured.
+</Warning>
+
+## Handle late or missed deliveries
+
+Delivery is at least once, in no guaranteed order. A timeout or non-`2xx` response triggers retries for about 18 hours. After an outage, replay missed deliveries in the portal and reconcile with the API. The portal retains bodies for 5 days for `pii` and `gated` events and 90 days for `non_pii` events.
+
+- **Campaign holds:** Keep the greatest `data.sequence` for each `enrollment_id`. Ignore an older hold that arrives after its release. Read current state with `GET /v1/campaigns/{campaign_id}/enrollments/{enrollment_id}`.
+- **Conversations:** Fetch `GET /v1/conversations/{conversation_id}` using `data.session_id`, or `GET /v1/conversations/{session_id}/extraction` for extracted values. The completion event may wait for post-session analysis. It does not fire again when the disposition changes. Across completion and extraction events, keep the highest `disposition_revision` for each session.
+- **Other events:** Look up the connection with `GET /v1/integrations/connections/{connection_id}` or the document with `GET /v1/knowledge-base/documents/{doc_id}`. For policy violations, list `GET /v1/policies/evaluations` and match `evaluation_log_id` to the row's `id`.
+
+[Webhook event catalog API reference](/api-reference/webhooks/list-supported-customer-webhook-event-types)

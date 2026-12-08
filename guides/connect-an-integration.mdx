@@ -1,41 +1,20 @@
 ---
-title: "Connect Third-Party Integrations to Your Assistants"
-sidebarTitle: "Connect Integration"
-description: "Add Slack, Notion, Twilio, Google Drive, and custom MCP servers to Feather. Give your assistants real-world tools backed by your existing services."
+title: "Connect an integration"
+description: "Connect a provider or custom MCP server, inspect its tools, and choose which tools an agent can call."
 ---
 
-Integrations extend your assistants beyond conversation — they let your AI act on the world by calling real APIs, sending messages, querying documents, and triggering workflows inside the tools your team already uses. Feather's integration layer handles OAuth flows, credential storage, and tool schema sync so you can focus on building assistant logic rather than plumbing.
+A connection authorizes Feather to use a provider on behalf of your organization. It doesn't give every agent access. To use a connected tool, an agent must mention that tool in its prompt.
 
-## Browse available integrations
+## Find the provider
 
-Before connecting, discover what's available. The `/v1/integrations` endpoint returns a catalog of supported services, each described by an `IntegrationSummary` object.
+`GET /v1/integrations` returns an array of `IntegrationSummary` objects. Each has `key`, `display_name`, `description`, `category`, and `logo_url`. Use `key`, not the display name, when creating a connection.
 
-<CodeGroup>
-```bash cURL
-curl -X GET https://api-sandbox.featherhq.com/v1/integrations \
-  -H "x-api-key: <your_api_key>"
+```bash
+curl https://api.featherhq.com/v1/integrations \
+  -H "x-api-key: $FEATHER_API_KEY"
 ```
 
-```python Python
-import requests
-
-response = requests.get(
-    "https://api-sandbox.featherhq.com/v1/integrations",
-    headers={"x-api-key": "<your_api_key>"}
-)
-print(response.json())
-```
-
-```typescript TypeScript
-const response = await fetch(
-  "https://api-sandbox.featherhq.com/v1/integrations",
-  { headers: { "x-api-key": "<your_api_key>" } }
-);
-const data = await response.json();
-```
-</CodeGroup>
-
-**Example response:**
+Example response, shortened to one row with `logo_url` omitted:
 
 ```json
 [
@@ -43,404 +22,107 @@ const data = await response.json();
     "key": "slack",
     "display_name": "Slack",
     "description": "Send messages, read channels, react to events.",
-    "category": "communication",
-    "logo_url": "https://cdn.feather.io/integrations/slack.svg"
-  },
-  {
-    "key": "notion",
-    "display_name": "Notion",
-    "description": "Search and edit pages, databases, and blocks; read comments and users.",
-    "category": "productivity",
-    "logo_url": "https://cdn.feather.io/integrations/notion.svg"
-  },
-  {
-    "key": "google_drive",
-    "display_name": "Google Drive",
-    "description": "Ingest Google Docs, Sheets, Slides, and files into a knowledge base.",
-    "category": "productivity",
-    "logo_url": "https://cdn.feather.io/integrations/google-drive.svg"
-  },
-  {
-    "key": "twilio",
-    "display_name": "Twilio",
-    "description": "Bring your own Twilio account for SMS and voice.",
-    "category": "communication",
-    "logo_url": "https://cdn.feather.io/integrations/twilio.svg"
-  },
-  {
-    "key": "calcom",
-    "display_name": "Cal.com",
-    "description": "Check availability and book, cancel, or reschedule meetings.",
-    "category": "scheduling",
-    "logo_url": "https://cdn.feather.io/integrations/calcom.svg"
-  },
-  {
-    "key": "email",
-    "display_name": "Email",
-    "description": "Send email to the customer from your connected mailbox.",
-    "category": "communication",
-    "logo_url": "https://cdn.feather.io/integrations/email.svg"
-  },
-  {
-    "key": "custom_mcp",
-    "display_name": "Custom MCP",
-    "description": "Connect any MCP server with customer-supplied auth.",
-    "category": "custom",
-    "logo_url": "https://cdn.feather.io/integrations/mcp.svg"
+    "category": "communication"
   }
 ]
 ```
 
----
+| Use case | Integration keys |
+| --- | --- |
+| Messaging and calls | `slack`, `twilio`, `email` |
+| Documents | `notion`, `google_drive`, `confluence` |
+| Scheduling | `calcom`, `youcanbook-me-public` |
+| Your own MCP server | `custom_mcp` |
 
-## Connect an integration (OAuth)
+Google Drive and Confluence supply content to [knowledge bases](/guides/ingest-documents#sync-an-external-source), not runtime tools. Notion supports both. For `email`, [connect a mailbox](/guides/email-channel) first, then use `POST /v1/integrations/connections/email` with a `nickname` to make the email tool available.
 
-Most first-party integrations use OAuth. Feather delegates the OAuth handshake to [Nango](https://nango.dev), an open-source auth platform — you never handle raw credentials.
+## Connect an OAuth provider
 
-<Steps>
-  <Step title="Initiate the connection">
-    Create a connection record and receive a short-lived `session_token`.
+For Slack, start the connection from your server:
 
-    <CodeGroup>
-    ```bash cURL
-    curl -X POST https://api-sandbox.featherhq.com/v1/integrations/connections \
-      -H "x-api-key: <your_api_key>" \
-      -H "Content-Type: application/json" \
-      -d '{
-        "integration_key": "slack",
-        "nickname": "My Slack Workspace"
-      }'
-    ```
+```bash
+curl -X POST https://api.featherhq.com/v1/integrations/connections \
+  -H "x-api-key: $FEATHER_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"integration_key":"slack","nickname":"Support"}'
+```
 
-    ```python Python
-    import requests
+Save the Feather `connection_id`. The response also contains `vendor`, `session_token`, and `expires_at`. For `vendor: "nango"`, pass the short-lived `session_token` to Nango's Connect UI in your client so the user can authorize Slack. Keep the Feather API key on your server.
 
-    response = requests.post(
-        "https://api-sandbox.featherhq.com/v1/integrations/connections",
-        headers={"x-api-key": "<your_api_key>"},
-        json={"integration_key": "slack", "nickname": "My Slack Workspace"}
-    )
-    print(response.json())
-    ```
+After the Connect UI reports a successful connection, finalize from your server. Set `CONNECTION_ID` to the ID from the first call; no request body is required.
 
-    ```typescript TypeScript
-    const response = await fetch(
-      "https://api-sandbox.featherhq.com/v1/integrations/connections",
-      {
-        method: "POST",
-        headers: {
-          "x-api-key": "<your_api_key>",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          integration_key: "slack",
-          nickname: "My Slack Workspace",
-        }),
-      }
-    );
-    const data = await response.json();
-    ```
-    </CodeGroup>
+```bash
+curl -X POST "https://api.featherhq.com/v1/integrations/connections/$CONNECTION_ID/finalize" \
+  -H "x-api-key: $FEATHER_API_KEY"
+```
 
-    **Response:**
-
-    ```json
-    {
-      "connection_id": "conn_01hx9z3p4qr7mn2k8wdt",
-      "session_token": "nango_sess_eyJhbGciOiJIUzI1NiJ9...",
-      "expires_at": "2024-09-01T14:32:00Z",
-      "vendor": "nango"
-    }
-    ```
-  </Step>
-
-  <Step title="Open the OAuth popup">
-    Use the `session_token` with the Nango frontend SDK to launch the OAuth consent screen in your UI.
-
-    ```typescript
-    import Nango from "@nangohq/frontend";
-
-    const nango = new Nango();
-    await nango.auth("slack", "<connection_id>", {
-      sessionToken: "<session_token>",
-    });
-    ```
-
-    The popup guides your user through Slack's standard OAuth flow. No credentials touch your server.
-  </Step>
-
-  <Step title="Finalize the connection">
-    Once the user completes OAuth, activate the connection so Feather can begin syncing tools.
-
-    <CodeGroup>
-    ```bash cURL
-    curl -X POST https://api-sandbox.featherhq.com/v1/integrations/connections/conn_01hx9z3p4qr7mn2k8wdt/finalize \
-      -H "x-api-key: <your_api_key>"
-    ```
-
-    ```python Python
-    requests.post(
-        "https://api-sandbox.featherhq.com/v1/integrations/connections/conn_01hx9z3p4qr7mn2k8wdt/finalize",
-        headers={"x-api-key": "<your_api_key>"}
-    )
-    ```
-    </CodeGroup>
-
-    Feather will immediately sync the tool schema for your new connection. Tools are ready to attach to assistants within seconds.
-  </Step>
-</Steps>
-
----
+Read `GET /v1/integrations/connections/{connection_id}` to check `status`, `tools_status`, and `tools` while Feather syncs the provider's tools.
 
 ## Connect a custom MCP server
 
-Any server that implements the [Model Context Protocol](https://modelcontextprotocol.io) can be connected to Feather — whether it's an internal microservice or a third-party MCP host.
+Use this option when you want your agent to call tools on an external MCP server. To go in the other direction, [connect an MCP client to Feather](/guides/connect-mcp).
 
-### Bearer token authentication
-
-For MCP servers protected by a static secret:
-
-<CodeGroup>
-```bash cURL
-curl -X POST https://api-sandbox.featherhq.com/v1/integrations/connections/custom-mcp \
-  -H "x-api-key: <your_api_key>" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "nickname": "My MCP",
-    "server_url": "https://mcp.example.com",
-    "transport": "sse",
-    "auth_type": "bearer",
-    "token": "<secret>"
-  }'
-```
-
-```python Python
-requests.post(
-    "https://api-sandbox.featherhq.com/v1/integrations/connections/custom-mcp",
-    headers={"x-api-key": "<your_api_key>"},
-    json={
-        "nickname": "My MCP",
-        "server_url": "https://mcp.example.com",
-        "transport": "sse",
-        "auth_type": "bearer",
-        "token": "<secret>"
-    }
-)
-```
-
-```typescript TypeScript
-await fetch(
-  "https://api-sandbox.featherhq.com/v1/integrations/connections/custom-mcp",
-  {
-    method: "POST",
-    headers: {
-      "x-api-key": "<your_api_key>",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      nickname: "My MCP",
-      server_url: "https://mcp.example.com",
-      transport: "sse",
-      auth_type: "bearer",
-      token: "<secret>",
-    }),
-  }
-);
-```
-</CodeGroup>
-
-### OAuth-protected MCP servers
-
-For MCP servers that use OAuth, first run discovery to retrieve the authorization metadata:
-
-<Steps>
-  <Step title="Discover OAuth config">
-    ```bash
-    curl -X POST https://api-sandbox.featherhq.com/v1/integrations/connections/custom-mcp/discover \
-      -H "x-api-key: <your_api_key>" \
-      -H "Content-Type: application/json" \
-      -d '{"server_url": "https://mcp.example.com"}'
-    ```
-
-    The response includes the OAuth authorization endpoints and scopes required by the server.
-  </Step>
-
-  <Step title="Connect with OAuth">
-    Use the discovered metadata to connect with `auth_type: "oauth"`, then follow the same finalize flow as standard OAuth integrations.
-
-    ```bash
-    curl -X POST https://api-sandbox.featherhq.com/v1/integrations/connections/custom-mcp \
-      -H "x-api-key: <your_api_key>" \
-      -H "Content-Type: application/json" \
-      -d '{
-        "nickname": "My MCP",
-        "server_url": "https://mcp.example.com",
-        "transport": "sse",
-        "auth_type": "oauth"
-      }'
-    ```
-  </Step>
-</Steps>
-
----
-
-## View and manage tools
-
-After a connection is finalized, Feather automatically syncs the available tools from the integration. Each tool has a unique `slug`, a human-readable name, and a JSON Schema describing its inputs.
-
-<CodeGroup>
-```bash cURL
-curl https://api-sandbox.featherhq.com/v1/integrations/connections/conn_01hx9z3p4qr7mn2k8wdt \
-  -H "x-api-key: <your_api_key>"
-```
-
-```python Python
-requests.get(
-    "https://api-sandbox.featherhq.com/v1/integrations/connections/conn_01hx9z3p4qr7mn2k8wdt",
-    headers={"x-api-key": "<your_api_key>"}
-)
-```
-</CodeGroup>
-
-**Response (tools array excerpt):**
+Create the connection with `POST /v1/integrations/connections/custom-mcp`. For example, for a server that needs no credentials:
 
 ```json
 {
-  "id": "conn_01hx9z3p4qr7mn2k8wdt",
-  "integration_key": "slack",
-  "nickname": "My Slack Workspace",
-  "status": "active",
-  "tools": [
-    {
-      "slug": "send_message",
-      "display_name": "Send Message",
-      "is_enabled": true,
-      "input_schema": {
-        "type": "object",
-        "properties": {
-          "channel": { "type": "string", "description": "Channel name or ID" },
-          "text": { "type": "string", "description": "Message content" }
-        },
-        "required": ["channel", "text"]
-      }
-    },
-    {
-      "slug": "list_channels",
-      "display_name": "List Channels",
-      "is_enabled": true,
-      "input_schema": {
-        "type": "object",
-        "properties": {
-          "limit": { "type": "integer", "default": 20 }
-        }
-      }
-    }
-  ]
+  "nickname": "Product catalog",
+  "server_url": "https://catalog.example.com/mcp",
+  "transport": "streamable_http",
+  "auth_type": "none"
 }
 ```
 
-### Disable or enable individual tools
+Choose `streamable_http` or `sse` to match your server. For bearer authentication, use `auth_type: "bearer"` and provide `token`. For an API key, use `auth_type: "api_key"`, `api_key`, and optionally `api_key_header`. These connections start `active` and don't need an OAuth redirect.
 
-Prevent an assistant from calling specific tools without disconnecting the entire integration. The path takes the tool's `id` (the UUID from the connection's `tools` array), not its slug:
+For OAuth:
 
-```bash
-curl -X PATCH \
-  "https://api-sandbox.featherhq.com/v1/integrations/connections/conn_01hx9z3p4qr7mn2k8wdt/tools/9f8b2c14-7d3e-4a91-b6f0-2e5c1a8d4f37" \
-  -H "x-api-key: <your_api_key>" \
-  -H "Content-Type: application/json" \
-  -d '{"is_enabled": false}'
+1. Send `server_url` to `POST /v1/integrations/connections/custom-mcp/discover`. This does not create a connection. It returns `supports_dcr`, `authorize_url`, `token_url`, and `scopes`.
+2. Create the custom MCP connection with `auth_type: "oauth"`. If the server doesn't support dynamic client registration, supply your registered `oauth_client_id` and, if required, `oauth_client_secret`. You can supply `oauth_authorize_url` and `oauth_token_url` if discovery doesn't find them.
+3. The create response includes `connection_id`, `authorize_url`, and `state`. Redirect the user to the returned `authorize_url`. Feather handles the callback; don't call the Nango finalize route. Check the connection's `status` after authorization.
+
+## Configure and activate a tool
+
+Get the synced `tools` array from `GET /v1/integrations/connections/{connection_id}`. Each tool has two identifiers: its `id` (a UUID) for API edits and its `slug` for prompt mentions.
+
+To change one tool, send `PATCH /v1/integrations/connections/{connection_id}/tools/{tool_id}` using the tool's `id`. Omit fields you don't want to change:
+
+| Field | What it controls |
+| --- | --- |
+| `is_enabled` | Whether agents can use this tool. |
+| `response_field_map` | Which fields of the provider response the agent receives. `response_schema` on an integration tool comes from sync and is read-only. |
+| `input_defaults` | Per-input settings. Use `type: "default"` for a suggested `value`, or `type: "pinned"` to fix the value. Use field names from the tool's `input_schema`. |
+
+Copy the enabled tool's exact `slug` into the agent revision's `persona` or `system_prompt`. For example, if the synced Slack tool's slug is `support_send_message`, the prompt can say:
+
+```text
+If the caller asks for a support follow-up, send their request using @integration:support_send_message.
 ```
 
-### Bulk toggle all tools
+For per-agent input defaults, use the `integration:<slug>` entry in the revision's `resource_settings`. The settings entry alone doesn't activate the tool. See [Activate tools and knowledge bases](/concepts/agents#activate-tools-and-knowledge-bases).
 
-```bash
-curl -X PATCH \
-  "https://api-sandbox.featherhq.com/v1/integrations/connections/conn_01hx9z3p4qr7mn2k8wdt/tools" \
-  -H "x-api-key: <your_api_key>" \
-  -H "Content-Type: application/json" \
-  -d '{"is_enabled": true}'
-```
+## Manage connections
 
----
+| Action | Endpoint |
+| --- | --- |
+| List your organization's connections | `GET /v1/integrations/connections` |
+| Rename a connection by sending `nickname` (the slug stays the same) | `PATCH /v1/integrations/connections/{connection_id}` |
+| Refresh tools after the provider changes | `POST /v1/integrations/connections/{connection_id}/refresh-tools` |
+| Enable or disable all tools by sending `is_enabled` | `PATCH /v1/integrations/connections/{connection_id}/tools` |
+| Disconnect the provider | `DELETE /v1/integrations/connections/{connection_id}` |
 
-## Test a tool
+## Call your own HTTP API instead
 
-Before attaching a tool to an assistant, verify it works end-to-end using the test invoke endpoint.
-
-<CodeGroup>
-```bash cURL
-curl -X POST \
-  "https://api-sandbox.featherhq.com/v1/integrations/connections/conn_01hx9z3p4qr7mn2k8wdt/test-invoke" \
-  -H "x-api-key: <your_api_key>" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "slug": "send_message",
-    "input": {
-      "channel": "#general",
-      "text": "Hello from Feather!"
-    }
-  }'
-```
-
-```python Python
-requests.post(
-    "https://api-sandbox.featherhq.com/v1/integrations/connections/conn_01hx9z3p4qr7mn2k8wdt/test-invoke",
-    headers={"x-api-key": "<your_api_key>"},
-    json={
-        "slug": "send_message",
-        "input": {"channel": "#general", "text": "Hello from Feather!"}
-    }
-)
-```
-</CodeGroup>
-
-**Response:**
+If you own an HTTP endpoint and don't need a provider connection, use `POST /v1/tools`. Set `tool_type` to `api_call` and specify the endpoint in `configuration`:
 
 ```json
 {
-  "result": {
-    "ok": true,
-    "channel": "C08ABCDEF",
-    "ts": "1725200000.123456",
-    "message": { "text": "Hello from Feather!", "type": "message" }
-  },
-  "narrowed": {
-    "ok": true,
-    "channel": "C08ABCDEF",
-    "ts": "1725200000.123456"
-  }
+  "name": "Get store hours",
+  "tool_type": "api_call",
+  "configuration": {"url": "https://store.example.com/hours", "method": "GET"}
 }
 ```
 
-The `result` field is the full vendor API response. `narrowed` is the field-map filtered result that your assistant actually receives — only the fields relevant to decision-making.
+Mention `@api:<tool_id>` using the returned tool `id`. Unlike an integration tool's read-only response schema, an API tool's `response_schema` lets you select which response fields the agent sees. `input_defaults` can set default or pinned values for declared input variables.
 
----
-
-## Attach integration tools to an assistant
-
-Reference integration tools in your assistant revision's `tool_refs` array using the tool's slug. Each tool slug is built as `{nickname_slug}_{tool_slug}` — the connection nickname slugified (lowercased, non-alphanumeric runs collapsed to underscores) joined to the slugified tool path with an underscore. A connection nicknamed "My Slack Workspace" therefore produces slugs like `my_slack_workspace_send_message`.
-
-```json
-{
-  "tool_refs": [
-    {
-      "kind": "integration",
-      "slug": "my_slack_workspace_send_message"
-    },
-    {
-      "kind": "integration",
-      "slug": "my_slack_workspace_list_channels"
-    },
-    {
-      "kind": "integration",
-      "slug": "my_notion_search_pages"
-    }
-  ]
-}
-```
-
-The assistant will automatically receive the tool's input schema in its context and can invoke it during a conversation without any additional wiring.
-
-<Tip>
-  If an integration provider adds new tools or changes their schema, use `POST /v1/integrations/connections/{connection_id}/refresh-tools` to manually re-sync. This is useful when building against a frequently updated MCP server.
-</Tip>
+For a reusable cold-transfer destination, create a tool with `tool_type: "call_transfer"` and `transfer_target` instead of an HTTP `configuration`. See [Voice calls](/guides/voice-calls) for transfers.

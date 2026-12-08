@@ -1,170 +1,49 @@
 ---
-title: "Knowledge Bases: Grounding Assistants in Your Content"
-sidebarTitle: "Knowledge Bases"
-description: "Knowledge bases are indexed document collections your assistants search at runtime. Ingest files and text, sync external sources, and retrieve semantically with sensitivity-aware access control."
+title: "Knowledge bases"
+description: "Give an agent searchable documents, choose which versions it can retrieve, and check the source of an answer."
 ---
 
-A knowledge base (KB) is an indexed collection of documents that an assistant searches at runtime to ground its answers. You ingest content once, Feather chunks and embeds it asynchronously, and assistants retrieve the most relevant passages during a conversation.
+A knowledge base (KB) holds documents your agent can search during a conversation. For example, a support agent can look up the return window in your current policy instead of relying on a deadline in its prompt.
 
-<Note>
-  Knowledge-base routes are nested under a doubled path:
-  `/v1/knowledge-base/knowledge-bases/...`. Semantic search is the exception —
-  it lives at `/v1/knowledge-base/search`.
-</Note>
+## Create a knowledge base
 
-## Creating a knowledge base
+Only `name` is required. Save the `id` from the response; you'll use it when uploading documents, searching, and configuring the agent.
 
-Create a KB with `POST /v1/knowledge-base/knowledge-bases`. Only `name` is required; the embedding model, chunking, and retrieval settings all have sensible defaults.
-
-```json Request
-{
-  "name": "Product Docs",
-  "description": "Public help-center articles",
-  "default_sensitivity_level": 0
-}
+```bash
+curl -X POST https://api.featherhq.com/v1/knowledge-base/knowledge-bases \
+  -H "x-api-key: $FEATHER_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Support policies","description":"Returns, exchanges, and warranties"}'
 ```
 
-The response includes the `id`, the resolved `embedding_model` and `embedding_dimensions`, `document_count`, and the `default_sensitivity_level` floor (defaults to `10` = internal).
+Use `GET /v1/knowledge-base/config` to look up embedding models, dimensions, chunk sizes, overlap options, and retrieval defaults. On create, you can set `embedding_model`, `embedding_dimensions`, `chunk_size`, `chunk_overlap`, `retrieval_top_k`, `pdf_extraction_effort`, and `metadata`.
 
----
+To see how many KBs are empty or how many documents your organization has, use `GET /v1/knowledge-base/knowledge-bases/summary`. To fetch several KBs by ID instead, use `GET /v1/knowledge-base/knowledge-bases/batch` with a repeated `ids` query parameter. The response separates `knowledge_bases` from `missing_ids`.
 
-## Ingesting content
+## Add and maintain content
 
-All ingestion goes through one unified endpoint: `POST /v1/knowledge-base/knowledge-bases/{kb_id}/ingest`. It accepts a `multipart/form-data` request with two parts:
+Upload files and inline text together, or sync documents from Notion, Google Drive, Confluence, or Amazon S3. An upload reports `queued`, `duplicate`, or `rejected` for each manifest item. Queued content isn't searchable until Feather processes and indexes it. See [Ingest documents](/guides/ingest-documents) for upload examples, job states, and connector setup.
 
-- **`manifest`** (required) — a JSON array describing each item to ingest.
-- **`files`** (optional, repeatable) — file uploads, referenced from the manifest by `file_index`.
+A document keeps its ID across versions. For a manually uploaded document, pass its `document_id` with the new content in the upload manifest. Update a connector-backed document at the source instead.
 
-Each manifest item is either a file or inline text:
+- List versions with `GET /v1/knowledge-base/documents/{doc_id}/versions`. Search uses the active version by default; `prefer_draft: true` lets you test a draft first.
+- To make a draft or an archived version with retained vectors active, send its `version_id` to `POST /v1/knowledge-base/documents/{doc_id}/promote`. Feather archives the previous active version.
+- A quarantined version cannot be promoted. After review, use `POST /v1/knowledge-base/documents/{doc_id}/versions/{version_id}/confirm-quarantine` to keep it quarantined, or `POST /v1/knowledge-base/documents/{doc_id}/versions/{version_id}/release` with a `reason` for a false positive.
 
-```json manifest
-[
-  { "type": "file", "file_index": 0, "title": "Billing FAQ" },
-  { "type": "text", "title": "Refund policy", "content": "Refunds are processed within..." },
-  { "type": "file", "file_index": 1, "title": "Updated Terms", "document_id": "<existing-doc-id>" }
-]
+## Read a search result
+
+Send a `query` and one or more `kb_ids` to `POST /v1/knowledge-base/search`. Each result includes the matching passage in `content`, along with its `document_title`, `document_id`, `version_id`, and `chunk_index`. Use these to identify the source of an answer.
+
+`ranking_mode` tells you how to interpret the order: `global_score` uses scores from one embedding space, `fused` combines keyword and semantic rankings, and `reranked` uses a text reranker. If the mode is `grouped_unranked`, read `grouped_results` instead of comparing scores across embedding spaces.
+
+When available, `answerability.label` is `answerable`, `low_confidence`, `not_answerable`, or `unknown`. A null `answerability` means there's no verdict, not that the answer is missing. Likewise, a successful search with no matches is different from an outage. If some KB queries time out, inspect `retrieval.degraded` and `retrieval.degradation_reasons`. If all active KB queries time out, the API returns `503` instead of an empty result.
+
+## Use the knowledge base in an agent
+
+Mention `@kb:<kb_id>` in the revision's `persona` or `system_prompt`. For example, use the following prompt with your own KB ID:
+
+```text
+Before quoting a return window, check @kb:695fd182-e11f-469d-96bd-201598bb26e4.
 ```
 
-Pass `document_id` to ingest a new version of an existing document. To pull in web pages, use a connector (below) rather than the ingest endpoint — the manifest supports only `file` and `text`.
-
-The endpoint returns `202` with an `ingestion_job_id` and a per-item result of `queued` or `duplicate`.
-
-### Tracking ingestion
-
-Ingestion is asynchronous. Poll progress two ways:
-
-| Endpoint | Returns |
-|---|---|
-| `GET /v1/knowledge-base/ingestion-jobs/{job_id}` | Job progress: per-state document counts and `progress_pct` |
-| `GET /v1/knowledge-base/knowledge-bases/{kb_id}/ingestion-status` | Aggregate document-state counts for the whole KB |
-
-A job moves through `queued` → `processing` → a terminal state of `completed`, `partial_failure`, `failed`, `duplicate`, or `quarantined`. Retry a failed or partially failed job with `POST /v1/knowledge-base/ingestion-jobs/{job_id}/retry`.
-
-<Note>
-  `ingestion-status` returns **counts** of documents in each state
-  (`pending`, `processing`, `active`, `draft`, `archived`, `failed`,
-  `quarantined`, `total`) — not a per-document list. For per-document detail,
-  call `GET .../ingestion-jobs/{job_id}/documents`.
-</Note>
-
----
-
-## Semantic search
-
-Query a KB with `POST /v1/knowledge-base/search`:
-
-```json Request
-{
-  "query": "How do I cancel my subscription?",
-  "kb_ids": ["<kb-id>"],
-  "limit": 10,
-  "rerank": true
-}
-```
-
-| Field | Type | Notes |
-|---|---|---|
-| `query` | string (required) | The natural-language query |
-| `kb_ids` | string[] (required) | One or more KBs to search |
-| `limit` | integer | Number of chunks to return (default `30`, max `100`) |
-| `rerank` | boolean | Apply a reranking pass (default `false`) |
-| `alpha` | number | Hybrid dense/sparse weighting, `0.1`–`1.0` (default `0.5`; `1.0` = dense-only) |
-| `prefer_draft` | boolean | Search the latest draft of each document |
-
-Each result carries `content` (the chunk text), a `score`, and the source `document_id`, `document_title`, and `chunk_index`. The response also includes an **`answerability`** verdict — a `label` of `answerable`, `low_confidence`, `not_answerable`, or `unknown` — so you can tell whether the KB actually covers the question rather than just returning the closest chunks.
-
----
-
-## Sensitivity and access control
-
-Feather grades every **document** with a sensitivity level, and every assistant revision with a matching clearance. Retrieval only returns documents at or below the assistant's clearance.
-
-| Level | Value | Meaning |
-|---|---|---|
-| `public` | 0 | Anyone can retrieve it |
-| `internal` | 10 | Default floor for new documents |
-| `confidential` | 20 | Sensitive business content |
-| `restricted` | 30 | Most sensitive content |
-
-A document's stamped `sensitivity_level` is the maximum of three signals: the KB's `default_sensitivity_level` floor, a PII-based floor, and an LLM classifier. An assistant revision's `kb_clearance_level` (one of `0`, `10`, `20`, `30`) then gates retrieval: it sees any document whose `sensitivity_level` is **less than or equal to** its clearance. So a `restricted` (30) assistant sees everything, while a `public` (0) assistant sees only public documents.
-
-<Note>
-  Sensitivity is **per document**, not per knowledge base — a KB only sets a
-  default floor. New documents can enter a review queue
-  (`classification_status` of `pending_review`); approve them with
-  `POST .../documents/{doc_id}/classification/approve`.
-</Note>
-
-### Organization ACL
-
-Beyond per-document sensitivity, an organization-level ACL maps your Clerk roles to clearance levels and audience groups (`GET`/`PUT /v1/knowledge-base/acl/config`). Enforcement is gated behind a rollout you control with a preflight check and explicit enable/disable (`POST .../acl/rollout/preflight`, `.../enable`, `.../disable`).
-
----
-
-## External sources (connectors)
-
-Instead of uploading files, connect an external source and let Feather sync it. Sources live under a KB: `POST /v1/knowledge-base/knowledge-bases/{kb_id}/sources`. Supported providers:
-
-<CardGroup cols={2}>
-  <Card title="Notion" icon="book">
-    Sync pages and databases. Requires an active Notion integration connection.
-  </Card>
-  <Card title="Google Drive" icon="google-drive">
-    Sync files and folders. Requires an active Google Drive integration connection.
-  </Card>
-  <Card title="Amazon S3" icon="aws">
-    Sync objects from a bucket. Provide access-key or role credentials inline.
-  </Card>
-  <Card title="Web (URL)" icon="globe">
-    Crawl and index web pages. No connection required.
-  </Card>
-</CardGroup>
-
-Within a source you define **roots** — the specific pages, folders, buckets, or URLs to sync. Trigger a manual sync with `POST .../sources/{source_id}/sync`, or schedule automatic syncs with `PATCH .../sources/{source_id}/schedule` by setting `auto_sync_enabled` and a `sync_interval_seconds`.
-
----
-
-## Attaching a KB to an assistant
-
-Add a KB to an assistant revision via the `knowledge_base_refs` field. Each ref is `{ id, description?, clearance_level? }`. The optional per-ref `clearance_level` can only **lower** the effective clearance for that KB below the revision's `kb_clearance_level` — never raise it.
-
-```json
-{
-  "knowledge_base_refs": [
-    { "id": "<kb-id>", "description": "Product help center" }
-  ]
-}
-```
-
----
-
-## Next steps
-
-<CardGroup cols={2}>
-  <Card title="Ingest documents" icon="file-import" href="/guides/ingest-documents">
-    A hands-on guide to the unified ingest endpoint, polling jobs, and connecting external sources.
-  </Card>
-  <Card title="Knowledge base API reference" icon="code" href="/api-reference/knowledge-base/create-a-knowledge-base">
-    Full reference for KB, document, ingestion, search, and connector endpoints.
-  </Card>
-</CardGroup>
+To add a usage instruction for that KB, set `instruction` under its `kb:<kb_id>` entry in `resource_settings`. Settings alone don't activate it. See [Activate tools and knowledge bases](/concepts/agents#activate-tools-and-knowledge-bases).

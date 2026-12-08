@@ -1,80 +1,54 @@
 ---
-title: "Handle Email Conversations"
-sidebarTitle: "Email Channel"
-description: "Connect a Gmail or Microsoft mailbox, let your assistant draft replies, and approve them before they send — all as Feather conversations."
+title: "Handle email conversations"
+sidebarTitle: "Email"
+description: "Connect a mailbox to an agent, review drafts, and inspect email threads and delivery events."
 ---
 
-Feather can run customer email as a conversation channel. You connect a mailbox, inbound mail creates or continues a conversation thread, and your assistant drafts replies that you can review before they go out.
+Connect a Gmail or Microsoft mailbox to receive customer email. When the agent replies to an inbound message, it always writes a draft first. Your organization's email send policy decides whether to send that draft automatically or hold it for review.
 
 ## Connect a mailbox
 
-Connect a Gmail or Microsoft mailbox through hosted OAuth. Start the flow bound to an assistant (or team):
+Set `AGENT_ID` to the agent that should answer mail. Both `agent_id` and `login_hint` are optional; omit the agent if you want to bind it later.
 
 ```bash
-curl -X POST https://api-sandbox.featherhq.com/v1/email/accounts/connect \
-  -H "x-api-key: <your_api_key>" \
-  -H "Content-Type: application/json" \
-  -d '{ "agent_id": "<agent_id>", "login_hint": "support@example.com" }'
+curl -X POST https://api.featherhq.com/v1/email/accounts/connect \
+  -H "x-api-key: $FEATHER_API_KEY" -H 'Content-Type: application/json' \
+  -d "{\"agent_id\":\"$AGENT_ID\",\"login_hint\":\"support@example.com\"}"
 ```
 
-```json Response
-{ "authorize_url": "https://...", "state": "..." }
-```
+Direct the mailbox owner to the returned `authorize_url` to grant access. Then use `GET /v1/email/accounts` to find the mailbox in `accounts` by `address`. Its `provider` is `gmail` or `microsoft`; `status` distinguishes an `active` mailbox from one that `needs_reauth`.
 
-Send the user to `authorize_url` to grant access. Once connected, list your mailboxes:
+- To change the binding or signature, send `agent_id` or `default_signature_html` to `PATCH /v1/email/accounts/{account_id}`. An explicit `null` clears that field; omitting it leaves it unchanged.
+- To disconnect, use `DELETE /v1/email/accounts/{account_id}`. This revokes the mailbox grant and retires the account.
+
+## Review a draft or write your own
+
+To find drafts for a conversation, use `GET /v1/email/drafts` with `session_id`. You can also filter by `status` and paginate with `cursor` and `limit`. If you don't need the total, pass `include_counts=false`.
+
+To author an outbound draft yourself, send `POST /v1/email/drafts` with an existing conversation and an active mailbox. Replace the example UUIDs and recipient with your own. This authoring endpoint accepts only `mode: "human_only"`; `copilot` returns `422`. This restriction does not disable automatic replies to inbound mail.
 
 ```bash
-curl https://api-sandbox.featherhq.com/v1/email/accounts \
-  -H "x-api-key: <your_api_key>"
-```
-
-Each account reports its `address`, `provider` (`gmail` or `microsoft`), and `status` (`pending`, `active`, `paused`, `error`, `needs_reauth`, or `retired`). Update the signature or re-bind the assistant with `PATCH /v1/email/accounts/{account_id}`.
-
----
-
-## Drafts and approval
-
-Assistant replies are created as **drafts** so a human can review them before they send. A draft is authored against a conversation (`session_id`) and a connected `account_id`.
-
-```bash
-curl -X POST https://api-sandbox.featherhq.com/v1/email/drafts \
-  -H "x-api-key: <your_api_key>" \
-  -H "Content-Type: application/json" \
+curl -X POST https://api.featherhq.com/v1/email/drafts \
+  -H "x-api-key: $FEATHER_API_KEY" -H 'Content-Type: application/json' \
   -d '{
-    "session_id": "<conversation_id>",
-    "account_id": "<account_id>",
-    "mode": "human_only",
-    "subject": "Re: Order #12345",
-    "body_html": "<p>Thanks for reaching out — your order shipped today.</p>",
-    "to": [{ "address": "customer@example.com" }]
+    "session_id":"9d5bddce-7e55-4084-a226-8b87aca937d5",
+    "account_id":"90d85817-934d-476e-9ec4-cac396e6ec0d",
+    "mode":"human_only",
+    "subject":"Your order has shipped",
+    "body_html":"<p>Your order shipped today.</p>",
+    "to":[{"address":"customer@example.com"}]
   }'
 ```
 
-In v1, `mode` must be `human_only` — a human reviews and approves every draft before it sends. (`copilot`, which lets the assistant auto-draft, is reserved for a future release and currently returns `422`.) Approve and send a draft with:
+| Action | Endpoint | When to use it |
+| --- | --- | --- |
+| Review | `GET /v1/email/drafts/{draft_id}` | Check the recipients, subject, body, and status. |
+| Edit | `PATCH /v1/email/drafts/{draft_id}` | Change content or recipients while `status` is `draft`. |
+| Approve and send | `POST /v1/email/drafts/{draft_id}/approve` | Record the approver and start dispatch. Approval is not a delivery receipt. |
+| Discard | `DELETE /v1/email/drafts/{draft_id}` | Discard the draft before dispatch starts. |
 
-```bash
-curl -X POST https://api-sandbox.featherhq.com/v1/email/drafts/<draft_id>/approve \
-  -H "x-api-key: <your_api_key>"
-```
+## Read a thread or check delivery
 
-A draft moves through `draft` → `submitted` → `approved` → `sending` → `sent` (or `failed`/`discarded`). You can only edit a draft while it is in `draft`. List drafts for a conversation with `GET /v1/email/drafts?session_id=<id>`.
-
----
-
-## Threads and delivery
-
-- `GET /v1/email/threads/{thread_id}` — the full thread: participants, subject, and every message.
-- `GET /v1/email/messages/{message_id}/events` — the delivery audit trail for a sent message (delivery status and events).
-
----
-
-## Next steps
-
-<CardGroup cols={2}>
-  <Card title="Human-in-the-loop" icon="user-check" href="/guides/human-in-the-loop">
-    Approvals and handoffs — the same review pattern the email draft flow uses.
-  </Card>
-  <Card title="Channels" icon="comments" href="/concepts/channels">
-    How email fits the unified conversation model.
-  </Card>
-</CardGroup>
+- `GET /v1/email/threads/{thread_id}` returns the thread's subject, participants, and messages. Use the provider thread ID, not the Feather conversation UUID.
+- `GET /v1/email/messages/{message_id}/events` returns the delivery status and events for a provider message ID.
+- For a direct integration or a replay, `POST /v1/email/threads/{thread_id}` accepts a canonical inbound message under `event`, without a vendor webhook. The path must match `event.provider_thread_id`. Read `outcome`, `draft_id`, and `auto_dispatched` to see whether the event produced a reply and whether Feather dispatched it.

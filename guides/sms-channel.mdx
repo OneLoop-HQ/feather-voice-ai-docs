@@ -1,75 +1,58 @@
 ---
-title: "Send and Receive SMS"
-sidebarTitle: "SMS Channel"
-description: "Send outbound SMS from a Feather assistant, receive inbound texts on your Twilio number, and configure per-country and length limits."
+title: "Send and receive SMS"
+sidebarTitle: "SMS"
+description: "Bind an agent to a Twilio number, send an outbound text, and track delivery separately from the conversation."
 ---
 
-Feather runs SMS as a conversation channel on top of your Twilio number. Inbound texts create or continue a conversation; your assistant replies as outbound SMS.
+An SMS binding routes inbound texts on a phone number to an agent. You can also start a conversation by sending a specific message from your application.
 
 ## Register and bind a number
 
-SMS requires a phone number with the `sms` capability, bound to an assistant. Register the number and add an SMS channel binding (the same flow as [voice](/guides/voice-calls#register-a-phone-number)):
+Use an SMS-capable Twilio number and an agent with an active revision. To register your own number, first [connect its Twilio account](/guides/connect-an-integration). Replace the example phone number with yours. If your organization has more than one connected Twilio account, include its `integration_connection_id` in the request.
 
 ```bash
-# Register the number (once)
-curl -X POST https://api-sandbox.featherhq.com/v1/communication/phone-numbers \
-  -H "x-api-key: <your_api_key>" \
-  -H "Content-Type: application/json" \
-  -d '{ "phone_e164": "+15555550100", "vendor": "twilio", "vendor_mode": "byo", "capabilities": ["sms"] }'
-
-# Bind an assistant so inbound texts route to it
-curl -X POST \
-  https://api-sandbox.featherhq.com/v1/communication/phone-numbers/<phone_number_id>/channels \
-  -H "x-api-key: <your_api_key>" \
-  -H "Content-Type: application/json" \
-  -d '{ "channel_type": "sms", "agent_id": "<agent_id>" }'
+curl -X POST https://api.featherhq.com/v1/communication/phone-numbers \
+  -H "x-api-key: $FEATHER_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"phone_e164":"+14155550100","vendor":"twilio","vendor_mode":"byo","capabilities":["sms"]}'
 ```
 
-Inbound messages to a bound number now create an SMS conversation and run through the assistant automatically.
-
----
-
-## Send an outbound SMS
-
-Start an outbound message with `POST /v1/sms/send`. The send is queued asynchronously (`202`).
+Set `PHONE_NUMBER_ID` to the returned `id`, and `AGENT_ID` to your agent's UUID. Bind the agent to the `sms` channel:
 
 ```bash
-curl -X POST https://api-sandbox.featherhq.com/v1/sms/send \
-  -H "x-api-key: <your_api_key>" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "from_number": "+15555550100",
-    "to": "+15555550123",
-    "body": "Your order has shipped and will arrive Friday.",
-    "agent_id": "<agent_id>",
-    "idempotency_key": "order-12345-shipped"
-  }'
+curl -X POST "https://api.featherhq.com/v1/communication/phone-numbers/$PHONE_NUMBER_ID/channels" \
+  -H "x-api-key: $FEATHER_API_KEY" -H 'Content-Type: application/json' \
+  -d "{\"channel_type\":\"sms\",\"agent_id\":\"$AGENT_ID\"}"
 ```
 
-Pass `media_urls` to send MMS, and an `idempotency_key` to make retries safe. If the recipient replies, their text continues the conversation and your assistant handles it.
+When an inbound text reaches Feather, it creates or continues an SMS conversation for the bound agent. In the agent's prompt, `{{feather.customer_phone}}` is the contact's E.164 number, `{{feather.customer_phone_digits}}` is its last ten digits, and `{{feather.business_phone}}` is your line. You do not need to declare these variables.
 
----
+## Send a text and track delivery
 
-## Settings
-
-Control country and length limits with `GET`/`PUT /v1/sms/settings`:
+Set `FROM_NUMBER` to the registered number and `TO_NUMBER` to a consenting recipient's number, both in E.164 format. `from_number` takes the phone number itself, not the registration UUID.
 
 ```bash
-curl -X PUT https://api-sandbox.featherhq.com/v1/sms/settings \
-  -H "x-api-key: <your_api_key>" \
-  -H "Content-Type: application/json" \
-  -d '{ "allowed_countries": ["US", "CA"], "max_message_length": 480 }'
+curl -X POST https://api.featherhq.com/v1/sms/send \
+  -H "x-api-key: $FEATHER_API_KEY" -H 'Content-Type: application/json' \
+  -d "{\"from_number\":\"$FROM_NUMBER\",\"to\":\"$TO_NUMBER\",\"agent_id\":\"$AGENT_ID\",\"body\":\"Your order has shipped.\",\"idempotency_key\":\"order-12345-shipped\"}"
 ```
 
----
+`202 Accepted` means queued, not delivered. The response contains `operation_id`, `session_id`, `end_user_id`, and `idempotency_key`. For a retry of the same send, reuse the same key and payload to get the same operation. Supply `media_urls` to include media.
 
-## Next steps
+Use the operation ID to check delivery status and individual send attempts; use the session ID to [read the conversation](/guides/run-a-conversation).
 
-<CardGroup cols={2}>
-  <Card title="Channels" icon="comments" href="/concepts/channels">
-    How SMS maps to the unified conversation model and identity.
-  </Card>
-  <Card title="Run a conversation" icon="comment-dots" href="/guides/run-a-conversation">
-    Inspect turns, poll messages, and review transcripts for any channel.
-  </Card>
-</CardGroup>
+```bash
+curl "https://api.featherhq.com/v1/sms/operations/$OPERATION_ID" \
+  -H "x-api-key: $FEATHER_API_KEY"
+```
+
+## Consent and settings
+
+Feather checks the organization's do-not-contact list before sending. An SMS `STOP` opt-out also blocks outbound voice calls; a voice opt-out also blocks outbound SMS. See [Outbound calling controls](/guides/outbound-calling-controls) for managing the shared list.
+
+Read `GET /v1/sms/settings` to check your destination-country allow-list and message length limit. `PUT /v1/sms/settings` updates only the fields you send:
+
+```bash
+curl -X PUT https://api.featherhq.com/v1/sms/settings \
+  -H "x-api-key: $FEATHER_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"allowed_countries":["US","CA"],"max_message_length":480}'
+```

@@ -1,439 +1,108 @@
 ---
-title: "Evaluate and Test Your Assistants with Feather Evals"
+title: "Evaluate agents and knowledge bases"
 sidebarTitle: "Evaluations"
-description: "Create evaluators, bind them to assistants, run simulation suites with AI personas, and use knowledge base eval suites to measure retrieval quality."
+description: "Score conversations with evaluators, test agent revisions with simulated callers, and check knowledge base answers against known examples."
 ---
 
-Shipping an assistant without evaluation is like deploying code without tests. Feather's evaluation system gives you confidence that your assistants respond accurately, helpfully, and on-brand — before and after every change. You can run automated judges on every live conversation, simulate hundreds of test scenarios with AI personas, and measure retrieval quality across your knowledge bases. All results feed back into a single quality dashboard so you know exactly where to improve.
+Use a conversation evaluator to check what an agent said or did. Run it against simulations before activating a revision, or opt an agent into evaluation on live traffic. To test whether a knowledge base retrieves the right material without simulating a conversation, use a [knowledge base eval suite](#test-knowledge-base-answers).
 
----
+## Create a conversation evaluator
 
-## Create an evaluator
+A `model_judge` evaluator scores a conversation against your prompt. This example checks whether a caller who asked to reschedule received a clear next step:
 
-An evaluator defines a reusable quality check. Feather supports model-judge evaluators that send the conversation to an LLM with your custom scoring prompt.
-
-<CodeGroup>
-```bash cURL
-curl -X POST https://api-sandbox.featherhq.com/v1/evaluators \
-  -H "x-api-key: <your_api_key>" \
-  -H "Content-Type: application/json" \
+```bash
+curl -X POST https://api.featherhq.com/v1/evaluators \
+  -H "x-api-key: $FEATHER_API_KEY" \
+  -H 'Content-Type: application/json' \
   -d '{
-    "name": "Response Quality",
+    "name": "Rescheduling next step",
     "kind": "model_judge",
     "format": "score",
-    "severity": "medium",
-    "prompt": "Rate the response quality from 0-1. Consider accuracy, helpfulness, and tone. Respond with a JSON object {\"score\": <float>, \"rationale\": \"<reason>\"}",
-    "threshold": 0.7
+    "prompt": "Rate from 0 to 1 how clearly the agent explained the next step after the caller asked to reschedule.",
+    "threshold": 0.7,
+    "severity": "critical",
+    "tags": ["rescheduling"]
   }'
 ```
 
-```python Python
-import requests
+Save the returned `id` for the binding. Model judges support `boolean`, `enum`, `numeric`, and `score` formats. `threshold` sets the passing cutoff for a score; other formats have their own rules. For a numeric threshold, set `config.operator` to `>=` or `<=`. Use `judge_model_override` to select a supported judge model and `tags` to find related evaluators.
 
-response = requests.post(
-    "https://api-sandbox.featherhq.com/v1/evaluators",
-    headers={"x-api-key": "<your_api_key>"},
-    json={
-        "name": "Response Quality",
-        "kind": "model_judge",
-        "format": "score",
-        "severity": "medium",
-        "prompt": 'Rate the response quality from 0-1. Consider accuracy, helpfulness, and tone. Respond with a JSON object {"score": <float>, "rationale": "<reason>"}',
-        "threshold": 0.7
-    }
-)
-print(response.json())
-```
+For a check that measures a recorded signal instead of asking a model, choose `kind: "deterministic"`. `GET /v1/evals/signals` lists available signals and their required format and filters. Evaluator failures count toward the session verdict and release advisory only when the evaluator's `severity` is `critical`. Criticality does not change with the binding.
 
-```typescript TypeScript
-const response = await fetch(
-  "https://api-sandbox.featherhq.com/v1/evaluators",
-  {
-    method: "POST",
-    headers: {
-      "x-api-key": "<your_api_key>",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      name: "Response Quality",
-      kind: "model_judge",
-      format: "score",
-      severity: "medium",
-      prompt:
-        'Rate the response quality from 0-1. Consider accuracy, helpfulness, and tone. Respond with a JSON object {"score": <float>, "rationale": "<reason>"}',
-      threshold: 0.7,
-    }),
-  }
-);
-const data = await response.json();
-```
-</CodeGroup>
+## Bind the evaluator and choose live sampling
 
-**Response:**
+`POST /v1/evaluator-bindings` attaches an evaluator to either a scenario or an agent. For a rescheduling test, substitute your evaluator and scenario UUIDs in this example:
 
 ```json
 {
-  "id": "eval_01hxe5q7nt0rs8v2cgln",
-  "name": "Response Quality",
-  "kind": "model_judge",
-  "format": "score",
-  "severity": "medium",
-  "threshold": 0.7,
-  "status": "active",
-  "created_at": "2024-09-01T10:00:00Z"
+  "evaluator_id": "810bd860-19af-4e20-a787-0e1fcb49b02f",
+  "scope": "scenario",
+  "scenario_id": "2bbf13ca-c76d-405c-955e-a1b77f1fbf51"
 }
 ```
 
-| Field | Description |
-|---|---|
-| `kind` | `model_judge` — uses an LLM to score the response. More types coming soon. |
-| `format` | `score` returns a float 0–1. `boolean` returns a pass/fail verdict. |
-| `severity` | `info`, `low`, `medium`, `high`, or `critical`. Affects how failures surface in the dashboard. |
-| `threshold` | Minimum score to be considered passing. Only used when `format` is `score`. |
+For an agent binding, use `scope: "agent"` and `agent_id` instead of `scenario_id`. List the agent's bindings with `GET /v1/evaluator-bindings` filtered by `agent_id`.
 
----
+A binding alone does not enable live evaluation. Send `{"evaluate_live": true}` to `PATCH /v1/assistants/{agent_id}/operational-settings/evaluation` with `evals:configure_live`. Read `GET /v1/assistants/{agent_id}/eval-config` to inspect sampling. For example, to sample 10% of eligible live sessions by default, send this body to `PUT /v1/assistants/{agent_id}/eval-config`:
 
-## Bind an evaluator to an assistant
-
-Bindings connect an evaluator to a specific assistant. Once bound, every session for that assistant automatically runs the evaluator — no extra code needed.
-
-<CodeGroup>
-```bash cURL
-curl -X POST https://api-sandbox.featherhq.com/v1/evaluator-bindings \
-  -H "x-api-key: <your_api_key>" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "evaluator_id": "<eval_id>",
-    "scope": "agent",
-    "agent_id": "<agent_id>",
-    "is_critical": true
-  }'
+```json
+{"sampling": {"enabled": true, "default_rule": {"rate": 10}, "rules": {}}}
 ```
 
-```python Python
-requests.post(
-    "https://api-sandbox.featherhq.com/v1/evaluator-bindings",
-    headers={"x-api-key": "<your_api_key>"},
-    json={
-        "evaluator_id": "<eval_id>",
-        "scope": "agent",
-        "agent_id": "<agent_id>",
-        "is_critical": True
-    }
-)
+## Run simulated calls
+
+1. Create a caller with `POST /v1/personas`. Supply `name` and `body` describing how the caller behaves. Create the test situation with `POST /v1/scenarios`: give it a `name` and an `intent`, such as moving an appointment to Friday.
+2. Call `POST /v1/sim-suites` with `name` and `items`. Each item pairs a `persona_id` with a `scenario_id`. Bind the evaluator to that scenario if you want it to score the result.
+3. Call `POST /v1/sim-suites/{suite_id}/runs` with `agent_id` and `channel: "voice"` (or `"text"`). Include `agent_revision_id` to test a specific revision. Poll `GET /v1/sim-suites/{suite_id}/runs/{suite_run_id}` for `status` and individual `runs`.
+
+To retire a simulated caller from the default list, use `POST /v1/personas/{persona_id}/archive`. Bring it back with `POST /v1/personas/{persona_id}/restore`.
+
+### Check a revision before release
+
+Set `release_suite_id` and `release_gate_mode: "advisory"` with `PATCH /v1/assistants/{agent_id}/operational-settings/release-gate`. Dispatch the suite with `POST /v1/assistants/{agent_id}/revisions/{revision_id}/release-check` and read the latest result with `GET /v1/assistants/{agent_id}/revisions/{revision_id}/release-check`. Inspect `release_eval_status` and `release_eval_verdict`. A failed check does **not** block activation.
+
+## Investigate a result
+
+| Task | Operation |
+| --- | --- |
+| Find evaluator runs for a conversation | `GET /v1/eval-runs` with `session_id` |
+| Read a saved run or request an explanation of its verdict | `GET /v1/eval-runs/{run_id}`, `POST /v1/eval-runs/{run_id}/explanation` |
+| Retry a failed or errored run | `POST /v1/eval-runs/{run_id}/retry` |
+| Score a conversation again with its current bindings | `POST /v1/conversations/{conversation_id}/reevaluate` |
+
+Archive an evaluator with `POST /v1/evaluators/{evaluator_id}/archive`. To delete it permanently, remove its bindings with `DELETE /v1/evaluator-bindings/{binding_id}`, then call `DELETE /v1/evaluators/{evaluator_id}`. Past runs keep their recorded evaluator name.
+
+## Test knowledge base answers
+
+1. Create a suite with `POST /v1/knowledge-base/evals/suites`. Set `name` and optionally `pass_threshold` (0–100). This threshold applies to each case's answer score, not the percentage of cases that must pass.
+2. Add a known question with `POST /v1/knowledge-base/evals/suites/{suite_id}/cases`. For example:
+
+   ```json
+   {
+     "question": "How do I reschedule an appointment?",
+     "expected_answer": "Use the reschedule link in your confirmation email.",
+     "success_criteria": ["Identifies the confirmation email", "Mentions its reschedule link"]
+   }
+   ```
+
+3. Call `POST /v1/knowledge-base/evals/suites/{suite_id}/runs` with `kb_ids`, an array of the knowledge base UUIDs to search. Check progress with `GET /v1/knowledge-base/evals/runs/{run_id}`.
+4. Read `GET /v1/knowledge-base/evals/runs/{run_id}/results`. If a case failed, inspect `retrieved_chunks` to see whether the expected information was available, then compare `generated_answer`, `expected_answer_snapshot`, and `judge_reasoning`.
+
+A shortened per-case response shows a retrieval failure: the answer did not mention the link, and the search returned no chunks.
+
+```json
+{
+  "items": [{
+    "question_snapshot": "How do I reschedule an appointment?",
+    "expected_answer_snapshot": "Use the reschedule link in your confirmation email.",
+    "generated_answer": "Please contact support.",
+    "retrieved_chunks": [],
+    "passed": false,
+    "judge_reasoning": "The answer does not identify the confirmation email or the reschedule link."
+  }],
+  "has_more": false,
+  "next_cursor": null
+}
 ```
-</CodeGroup>
 
-**List all bindings for an assistant:**
-
-```bash
-curl "https://api-sandbox.featherhq.com/v1/evaluator-bindings?agent_id=<agent_id>" \
-  -H "x-api-key: <your_api_key>"
-```
-
-<Tip>
-  Set `is_critical: true` on the evaluator bindings that should determine your session's headline pass/fail verdict. Non-critical evaluators still run and are visible in the results, but they don't affect the overall session score — useful for experimental or informational checks.
-</Tip>
-
----
-
-## Simulation suites
-
-Simulation suites let you run automated conversations at scale before deploying changes. An AI persona plays the role of a customer, your assistant responds, and the results are evaluated automatically — giving you a full quality report without involving real users.
-
-<Steps>
-  <Step title="Create a persona">
-    Personas define how the simulated customer behaves. Be specific — the more detail you provide, the more realistic and useful the simulation.
-
-    <CodeGroup>
-    ```bash cURL
-    curl -X POST https://api-sandbox.featherhq.com/v1/personas \
-      -H "x-api-key: <your_api_key>" \
-      -H "Content-Type: application/json" \
-      -d '{
-        "name": "Frustrated Customer",
-        "body": "You are a frustrated customer who had a bad experience. Be direct and assertive. You want a resolution quickly and will push back if the assistant deflects."
-      }'
-    ```
-
-    ```python Python
-    persona = requests.post(
-        "https://api-sandbox.featherhq.com/v1/personas",
-        headers={"x-api-key": "<your_api_key>"},
-        json={
-            "name": "Frustrated Customer",
-            "body": "You are a frustrated customer who had a bad experience. Be direct and assertive. You want a resolution quickly and will push back if the assistant deflects."
-        }
-    ).json()
-    ```
-    </CodeGroup>
-  </Step>
-
-  <Step title="Create a scenario">
-    Scenarios define the situation: what the customer intends to accomplish and which assistants are in scope.
-
-    <CodeGroup>
-    ```bash cURL
-    curl -X POST https://api-sandbox.featherhq.com/v1/scenarios \
-      -H "x-api-key: <your_api_key>" \
-      -H "Content-Type: application/json" \
-      -d '{
-        "name": "Order Issue",
-        "intent": "Customer wants to cancel an order that has not shipped yet. They should be able to get a full refund.",
-        "agent_ids": ["<agent_id>"]
-      }'
-    ```
-
-    ```python Python
-    scenario = requests.post(
-        "https://api-sandbox.featherhq.com/v1/scenarios",
-        headers={"x-api-key": "<your_api_key>"},
-        json={
-            "name": "Order Issue",
-            "intent": "Customer wants to cancel an order that has not shipped yet. They should be able to get a full refund.",
-            "agent_ids": ["<agent_id>"]
-        }
-    ).json()
-    ```
-    </CodeGroup>
-  </Step>
-
-  <Step title="Create a simulation suite">
-    A suite groups multiple persona + scenario pairs into a single runnable batch.
-
-    <CodeGroup>
-    ```bash cURL
-    curl -X POST https://api-sandbox.featherhq.com/v1/sim-suites \
-      -H "x-api-key: <your_api_key>" \
-      -H "Content-Type: application/json" \
-      -d '{
-        "name": "Core Scenarios",
-        "items": [
-          {
-            "persona_id": "<persona_id>",
-            "scenario_id": "<scenario_id>"
-          }
-        ]
-      }'
-    ```
-
-    ```python Python
-    suite = requests.post(
-        "https://api-sandbox.featherhq.com/v1/sim-suites",
-        headers={"x-api-key": "<your_api_key>"},
-        json={
-            "name": "Core Scenarios",
-            "items": [
-                {"persona_id": "<persona_id>", "scenario_id": "<scenario_id>"}
-            ]
-        }
-    ).json()
-    ```
-    </CodeGroup>
-  </Step>
-
-  <Step title="Dispatch a suite run">
-    Kick off all simulations in the suite against a specific assistant and channel.
-
-    <CodeGroup>
-    ```bash cURL
-    curl -X POST \
-      "https://api-sandbox.featherhq.com/v1/sim-suites/<suite_id>/runs" \
-      -H "x-api-key: <your_api_key>" \
-      -H "Content-Type: application/json" \
-      -d '{
-        "agent_id": "<agent_id>",
-        "channel": "text"
-      }'
-    ```
-
-    ```python Python
-    run = requests.post(
-        f"https://api-sandbox.featherhq.com/v1/sim-suites/{suite['id']}/runs",
-        headers={"x-api-key": "<your_api_key>"},
-        json={"agent_id": "<agent_id>", "channel": "text"}
-    ).json()
-    ```
-    </CodeGroup>
-  </Step>
-
-  <Step title="Poll for results">
-    Suite runs are asynchronous. Poll until `status` is `completed`, then review the status of each child run in `runs`.
-
-    <CodeGroup>
-    ```bash cURL
-    curl "https://api-sandbox.featherhq.com/v1/sim-suites/<suite_id>/runs/<suite_run_id>" \
-      -H "x-api-key: <your_api_key>"
-    ```
-
-    ```python Python
-    import time
-
-    while True:
-        result = requests.get(
-            f"https://api-sandbox.featherhq.com/v1/sim-suites/{suite['id']}/runs/{run['id']}",
-            headers={"x-api-key": "<your_api_key>"}
-        ).json()
-        if result["status"] == "completed":
-            break
-        time.sleep(5)
-
-    print(result)
-    ```
-    </CodeGroup>
-
-    **Completed run response:**
-
-    ```json
-    {
-      "id": "srun_01hxf6r8nu1st9w3dhmn",
-      "status": "completed",
-      "runs": [
-        {
-          "id": "srn_01hxf6r8nu1st9w3dhab",
-          "session_id": "sess_01hxf6r8nu1st9w3dhcd",
-          "persona_id": "<persona_id>",
-          "scenario_id": "<scenario_id>",
-          "channel": "text",
-          "status": "completed",
-          "started_at": "2024-09-01T10:00:05Z",
-          "finished_at": "2024-09-01T10:00:42Z",
-          "created_at": "2024-09-01T10:00:00Z"
-        }
-      ]
-    }
-    ```
-  </Step>
-</Steps>
-
----
-
-## Knowledge base eval suites
-
-While simulation suites test full conversation quality, knowledge base eval suites focus specifically on **retrieval accuracy** — verifying that your KB returns the right chunks and generates accurate answers for known questions.
-
-<Steps>
-  <Step title="Create a KB eval suite">
-    ```bash
-    curl -X POST https://api-sandbox.featherhq.com/v1/knowledge-base/evals/suites \
-      -H "x-api-key: <your_api_key>" \
-      -H "Content-Type: application/json" \
-      -d '{
-        "name": "Product FAQ Quality",
-        "pass_threshold": 70
-      }'
-    ```
-
-    `pass_threshold` is the minimum percentage of cases that must pass for the overall suite run to be considered successful.
-  </Step>
-
-  <Step title="Add eval cases">
-    Each case is a question you know the answer to. Feather will retrieve chunks, generate an answer, and evaluate it against your expected answer and success criteria.
-
-    <CodeGroup>
-    ```bash cURL
-    curl -X POST \
-      "https://api-sandbox.featherhq.com/v1/knowledge-base/evals/suites/<suite_id>/cases" \
-      -H "x-api-key: <your_api_key>" \
-      -H "Content-Type: application/json" \
-      -d '{
-        "question": "How do I reset my password?",
-        "expected_answer": "Click Forgot Password on the login screen.",
-        "success_criteria": [
-          "Mentions the login screen",
-          "Mentions the Forgot Password link or button"
-        ]
-      }'
-    ```
-
-    ```python Python
-    requests.post(
-        f"https://api-sandbox.featherhq.com/v1/knowledge-base/evals/suites/{suite_id}/cases",
-        headers={"x-api-key": "<your_api_key>"},
-        json={
-            "question": "How do I reset my password?",
-            "expected_answer": "Click Forgot Password on the login screen.",
-            "success_criteria": [
-                "Mentions the login screen",
-                "Mentions the Forgot Password link or button"
-            ]
-        }
-    )
-    ```
-    </CodeGroup>
-
-    Add as many cases as you need. A good eval suite covers common questions, edge cases, and any areas where retrieval has failed before.
-  </Step>
-
-  <Step title="Trigger a run">
-    Run the suite against one or more knowledge bases. Pass an array of `kb_ids` to test multiple KBs in one run.
-
-    ```bash
-    curl -X POST \
-      "https://api-sandbox.featherhq.com/v1/knowledge-base/evals/suites/<suite_id>/runs" \
-      -H "x-api-key: <your_api_key>" \
-      -H "Content-Type: application/json" \
-      -d '{"kb_ids": ["<kb_id>"]}'
-    ```
-  </Step>
-
-  <Step title="Review per-case results">
-    Fetch the detailed results once the run completes. Each case shows you exactly what was retrieved and why it passed or failed.
-
-    ```bash
-    curl "https://api-sandbox.featherhq.com/v1/knowledge-base/evals/runs/<run_id>/results" \
-      -H "x-api-key: <your_api_key>"
-    ```
-
-    **Per-case results (paginated):**
-
-    ```json
-    {
-      "items": [
-        {
-          "id": "kbcase_01hxg7s9nv2tu0x4einp",
-          "question_snapshot": "How do I reset my password?",
-          "expected_answer_snapshot": "Click Forgot Password on the login screen.",
-          "generated_answer": "To reset your password, click the 'Forgot Password' link on the login screen. You'll receive an email with a reset link within a few minutes.",
-          "passed": true,
-          "judge_reasoning": "The generated answer correctly identifies the login screen and the Forgot Password link, satisfying both success criteria.",
-          "retrieved_chunks": [
-            {
-              "chunk_id": "chunk_01hxg7s9nv2tu0x4eabc",
-              "document_id": "doc_01hxg7s9nv2tu0x4edef",
-              "document_title": "Account Management",
-              "score": 0.94,
-              "content_preview": "If you've forgotten your password, click 'Forgot Password' on the login screen..."
-            }
-          ]
-        }
-      ],
-      "next_cursor": null,
-      "has_more": false
-    }
-    ```
-
-    Use `retrieved_chunks` and `judge_reasoning` together to diagnose retrieval failures — poor chunk scores indicate an embedding or chunking issue, while a passing chunk score with a failing answer suggests a generation problem.
-  </Step>
-</Steps>
-
----
-
-## Explore further
-
-<CardGroup cols={2}>
-  <Card
-    title="Evaluators API Reference"
-    icon="flask"
-    href="/api-reference/evals/list-evaluators"
-  >
-    Full schema reference for evaluator objects, binding options, result formats, and severity levels.
-  </Card>
-  <Card
-    title="Simulations & Scenarios"
-    icon="users"
-    href="/api-reference/scenarios/list-scenarios"
-  >
-    API reference for personas, scenarios, sim suites, and suite run objects — including all configuration options.
-  </Card>
-</CardGroup>
+[Evaluator API reference](/api-reference/evals/list-evaluators) · [Scenario API reference](/api-reference/scenarios/list-scenarios)
