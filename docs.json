@@ -3,15 +3,26 @@
   "theme": "maple",
   "name": "Feather",
   "colors": {
-    "primary": "#0A0A0A",
-    "light": "#FFFFFF",
-    "dark": "#0A0A0A"
+    "primary": "#2A63C6",
+    "light": "#7EA6EC",
+    "dark": "#2A63C6"
+  },
+  "logo": {
+    "light": "/logo/light.svg",
+    "dark": "/logo/dark.svg",
+    "href": "https://featherhq.com"
+  },
+  "fonts": {
+    "family": "Geist"
   },
   "appearance": {
     "default": "system"
   },
   "background": {
-    "decoration": "gradient"
+    "color": {
+      "light": "#FFFFFF",
+      "dark": "#0B0B0A"
+    }
   },
   "styling": {
     "eyebrows": "breadcrumbs",

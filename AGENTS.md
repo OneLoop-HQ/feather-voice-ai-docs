@@ -33,7 +33,7 @@
 - Bold for UI elements: Click **Settings**
 - Code formatting for file names, commands, paths, and code references
 - Ground every endpoint, field name, and enum value in the current OpenAPI spec (`api-reference/openapi.source.json`) — do not invent request/response shapes
-- Base URL in examples is production: `https://api.featherhq.com`; auth header is `x-api-key: <key>`. Mention the sandbox (`https://api-sandbox.featherhq.com`) only in the sandbox notes on the introduction, authentication, and quickstart pages.
+- Base URL in examples is production: `https://api.featherhq.com`; auth header is `x-api-key: <key>`. The sandbox (`api-sandbox.featherhq.com`) is for internal testing only and is closed to customers: never mention it in pages or in the API reference servers.
 - Write for developers using the API. Do not add dashboard click-through steps; where no API exists (API key creation, billing payments), give at most one sentence that names the dashboard area.
 
 ## API Reference
