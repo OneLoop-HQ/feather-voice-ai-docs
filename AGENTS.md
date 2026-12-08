@@ -36,6 +36,11 @@
 - Base URL in examples is production: `https://api.featherhq.com`; auth header is `x-api-key: <key>`. The sandbox (`api-sandbox.featherhq.com`) is for internal testing only and is closed to customers: never mention it in pages or in the API reference servers.
 - Write for developers using the API. Do not add dashboard click-through steps; where no API exists (API key creation, billing payments), give at most one sentence that names the dashboard area.
 
+## Visual design
+
+- The theme follows the brand page at https://featherhq.com/theme: ink on white, Geist and Geist Mono, square UI corners, and colour only from painted skies. `style.css` holds the sky colours and overrides; `snippets/sky-hero.jsx` holds the Introduction hero and its square-signal animation.
+- Each sidebar group gets one sky strip above the page title, chosen by page path in `style.css`. When you add a page or move one between groups, update those path selectors to match `docs.json`.
+
 ## API Reference
 
 - The API Reference tab is auto-generated from an OpenAPI spec — one interactive page per endpoint.

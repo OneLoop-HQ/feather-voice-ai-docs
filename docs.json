@@ -3,9 +3,9 @@
   "theme": "maple",
   "name": "Feather",
   "colors": {
-    "primary": "#2A63C6",
-    "light": "#7EA6EC",
-    "dark": "#2A63C6"
+    "primary": "#0B0B0A",
+    "light": "#FFFFFF",
+    "dark": "#0B0B0A"
   },
   "logo": {
     "light": "/logo/light.svg",

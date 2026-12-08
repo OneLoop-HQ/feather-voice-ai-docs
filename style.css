@@ -1,6 +1,36 @@
-/* Match featherhq.com: Geist Mono for code and eyebrows. */
+/*
+ * Brand styling from featherhq.com (https://featherhq.com/theme).
+ * Skies carry the colour; everything else is ink on white. Square corners on
+ * UI, 14px radius only on painted sky surfaces.
+ */
 @import url("https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&display=swap");
 
+:root {
+  --fh-sky-dawn: radial-gradient(28% 18% at 30% 30%, #ffecf0f2, #0000 70%),
+    radial-gradient(34% 22% at 72% 44%, #ffbaccf2, #0000 70%),
+    radial-gradient(40% 20% at 40% 78%, #ffdebae6, #0000 70%),
+    linear-gradient(#8eaedf 0%, #b7c4ec 34%, #f2bccb 62%, #f8d9b4 100%);
+  --fh-sky-noon: radial-gradient(30% 16% at 26% 40%, #ffffffeb, #0000 70%),
+    radial-gradient(36% 18% at 70% 62%, #ecf4ffd9, #0000 70%),
+    linear-gradient(#2a63c6 0%, #4f8be0 40%, #8dbbf0 75%, #d5e6f8 100%);
+  --fh-sky-golden: radial-gradient(30% 20% at 66% 30%, #ffd696f2, #0000 70%),
+    radial-gradient(40% 24% at 24% 64%, #d6683af2, #0000 70%),
+    linear-gradient(#f2b072 0%, #e08a50 35%, #c25c34 65%, #6e2f19 100%);
+  --fh-sky-dusk: radial-gradient(30% 18% at 30% 70%, #faaa8cf2, #0000 70%),
+    radial-gradient(36% 22% at 72% 38%, #a06eb4e6, #0000 70%),
+    linear-gradient(#2c2862 0%, #5b4689 38%, #a86e98 68%, #ee9a82 100%);
+  --fh-sky-night: radial-gradient(1.5px 1.5px at 20% 20%, #fff 99%, #0000),
+    radial-gradient(1px 1px at 62% 14%, #fff 99%, #0000),
+    radial-gradient(1.5px 1.5px at 80% 30%, #fff 99%, #0000),
+    radial-gradient(1px 1px at 38% 36%, #fff 99%, #0000),
+    radial-gradient(36% 22% at 66% 78%, #6268aad9, #0000 70%),
+    linear-gradient(#0b1129 0%, #18224a 45%, #2e3b72 80%, #4a4f8c 100%);
+  --fh-weave: repeating-linear-gradient(0deg, #0000001a 0 1px, #0000 1px 3px),
+    repeating-linear-gradient(90deg, #ffffff1a 0 1px, #0000 1px 3px);
+  --fh-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .65 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* Type: Geist Mono for code and labels. */
 code,
 pre,
 kbd {
@@ -13,4 +43,129 @@ kbd {
   text-transform: uppercase;
   letter-spacing: 0.06em;
   font-size: 0.75rem;
+}
+
+/* Square corners on UI surfaces. */
+.card,
+.callout,
+.code-block,
+.code-group,
+[data-search-item="trigger"],
+[data-component-part="card-icon"],
+.method-pill,
+.tryit-button,
+#topbar-cta-button a,
+:not(pre) > code {
+  border-radius: 2px !important;
+}
+.code-block > div,
+.code-block [class*="rounded-[inherit]"],
+.code-block-fade-overlay {
+  border-radius: 2px !important;
+}
+
+/* Painted sky surfaces. */
+.fh-sky {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 14px;
+}
+.fh-sky-dawn { background: var(--fh-sky-dawn); color: #0b0b0a; }
+.fh-sky-noon { background: var(--fh-sky-noon); color: #fff; }
+.fh-sky-golden { background: var(--fh-sky-golden); color: #fff; }
+.fh-sky-dusk { background: var(--fh-sky-dusk); color: #fff; }
+.fh-sky-night { background: var(--fh-sky-night); color: #fff; }
+
+.fh-sky-weave,
+.fh-sky-grain {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.fh-sky-weave {
+  z-index: -2;
+  background: var(--fh-weave);
+  mix-blend-mode: soft-light;
+  opacity: 0.55;
+}
+.fh-sky-grain {
+  z-index: -1;
+  background-image: var(--fh-grain);
+  mix-blend-mode: overlay;
+  opacity: 0.38;
+}
+
+/* Introduction hero: sky panel with the square signal. */
+.fh-hero {
+  min-height: 260px;
+  margin: 0 0 2rem;
+}
+.fh-hero .fh-signal {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  height: 72%;
+  z-index: 0;
+}
+.fh-hero-text {
+  position: relative;
+  z-index: 1;
+  padding: 1.5rem 1.75rem;
+}
+.fh-hero-kicker {
+  font-family: "Geist Mono", ui-monospace, monospace;
+  font-size: 0.75rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+@media (max-width: 640px) {
+  .fh-hero { min-height: 200px; }
+}
+
+/* One sky strip above the page title for each sidebar group. Keep these path
+   lists in step with the groups in docs.json. */
+html:is(
+    [data-current-path="/authentication"],
+    [data-current-path="/quickstart"],
+    [data-current-path^="/concepts/"],
+    [data-current-path^="/guides/"]
+  )
+  [data-layout-item="page-header"]::before {
+  display: block;
+  content: "";
+  height: 56px;
+  margin-bottom: 1.5rem;
+  border-radius: 14px;
+  background: var(--fh-weave), var(--fh-sky-noon);
+}
+/* Get Started: dawn, first contact. */
+html:is([data-current-path="/authentication"], [data-current-path="/quickstart"])
+  [data-layout-item="page-header"]::before {
+  background: var(--fh-weave), var(--fh-sky-dawn);
+}
+/* Voice and Outbound: golden, action. */
+html:is(
+    [data-current-path="/guides/voice-calls"],
+    [data-current-path="/guides/outbound-campaigns"],
+    [data-current-path="/guides/post-call-extraction"],
+    [data-current-path="/guides/outbound-calling-controls"]
+  )
+  [data-layout-item="page-header"]::before {
+  background: var(--fh-weave), var(--fh-sky-golden);
+}
+/* Core Concepts: dusk, depth. */
+html[data-current-path^="/concepts/"] [data-layout-item="page-header"]::before {
+  background: var(--fh-weave), var(--fh-sky-dusk);
+}
+/* Account and Compliance: night, power. Guides and Other Channels: noon. */
+html:is(
+    [data-current-path="/concepts/privacy"],
+    [data-current-path="/guides/audit-log"],
+    [data-current-path="/guides/billing"]
+  )
+  [data-layout-item="page-header"]::before {
+  background: var(--fh-weave), var(--fh-sky-night);
 }
