@@ -6,10 +6,6 @@ description: "Create an agent, activate a revision, talk to it from your browser
 
 Build a receptionist that answers a question about opening hours. You'll need a Feather account, a server to hold your API key, and a browser with a microphone. The shell examples use `curl` and `jq`.
 
-<Note>
-  These examples use production. To use the sandbox, set the base URL to `https://api-sandbox.featherhq.com` instead.
-</Note>
-
 ## 1. Check your API key
 
 Create a key in the Feather dashboard under **Settings > API keys**, then store it as `FEATHER_API_KEY` in your server environment. Check the organization and permissions returned by `GET /v1/identity/whoami`:

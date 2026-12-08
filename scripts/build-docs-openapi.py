@@ -83,7 +83,6 @@ HIDE_PATH_FRAGMENTS = ("/_internal/", "/internal/", "/twilio/", "/admin/")
 
 SERVERS = [
     {"url": "https://api.featherhq.com", "description": "Production"},
-    {"url": "https://api-sandbox.featherhq.com", "description": "Sandbox"},
 ]
 
 # Order of tag groups in the API Reference tab (voice-first). Tag names stay

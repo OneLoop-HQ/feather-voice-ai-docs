@@ -9,10 +9,6 @@
     {
       "url": "https://api.featherhq.com",
       "description": "Production"
-    },
-    {
-      "url": "https://api-sandbox.featherhq.com",
-      "description": "Sandbox"
     }
   ],
   "paths": {
