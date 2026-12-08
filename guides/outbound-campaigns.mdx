@@ -82,7 +82,7 @@ Read `GET /v1/campaigns/{campaign_id}` for the current definition and its `defin
 
 - Review a change with `POST /v1/campaigns/{campaign_id}/definition:preview`. Before changing a field's type, use `POST /v1/campaigns/{campaign_id}/field-type-checks`. Read progress at `GET /v1/campaigns/{campaign_id}/field-type-checks/{check_id}` and append `/findings` to list values that would not convert.
 - To stop starting calls temporarily, `POST /v1/campaigns/{campaign_id}/pause`. Cadence delays freeze until you `POST /v1/campaigns/{campaign_id}/resume`. Absolute appointments keep their dates.
-- `POST /v1/campaigns/{campaign_id}/archive` permanently stops the campaign and cancels open enrollments. `POST /v1/campaigns/{campaign_id}/clone` creates a fresh draft. Campaign statuses are `draft`, `active`, `paused`, and `archived`.
+- `POST /v1/campaigns/{campaign_id}/archive` permanently stops the campaign. No new calls start, and Feather cancels open enrollments in the background. `POST /v1/campaigns/{campaign_id}/clone` creates a fresh draft. Campaign statuses are `draft`, `active`, `paused`, and `archived`.
 
 ## Enroll contacts in bulk
 
@@ -97,7 +97,7 @@ Read `GET /v1/campaigns/{campaign_id}` for the current definition and its `defin
 
 ## Find out why a contact hasn't been called
 
-After checking the input, Feather applies three enrollment checks in order. An organization-wide DNC block creates a terminal `suppressed` enrollment without dialing. A `not_interested` block for this campaign refuses enrollment. If neither applies, a second live enrollment for the same campaign and contact returns `409`. Review campaign blocks with `GET /v1/campaigns/{campaign_id}/not-interested`; an authorized clear uses `POST /v1/campaigns/{campaign_id}/not-interested/{entry_id}/clear` and does not clear DNC.
+After checking the input, Feather applies three enrollment checks in order. An organization-wide DNC block creates a terminal `suppressed` enrollment without dialing. A `not_interested` block for this campaign refuses enrollment. If neither applies, a second live enrollment for the same campaign and contact returns `409`. Feather checks DNC and `not_interested` again before each dial. A block added after enrollment ends the lead as `suppressed` without a call. Review campaign blocks with `GET /v1/campaigns/{campaign_id}/not-interested`; an authorized clear uses `POST /v1/campaigns/{campaign_id}/not-interested/{entry_id}/clear` and does not clear DNC.
 
 Read `GET /v1/campaigns/{campaign_id}/enrollments/{enrollment_id}`. `status` is `active`, `completed`, `cancelled`, `failed`, or `suppressed`. An active lead need not be ready to dial:
 

@@ -40,7 +40,7 @@ For the organization or agent endpoints, send `{"scope":"org"}` or use `scope: "
 
 ## Block a contact across voice and SMS
 
-Feather maintains one do-not-contact (DNC) list for the organization. An SMS STOP blocks outbound calls too. A voice or imported DNC entry also blocks outbound SMS. An SMS START or an authorized clear re-enables both channels; the last action wins. A campaign's `not_interested` block applies only to that campaign.
+Feather maintains one do-not-contact (DNC) list for the organization. An SMS STOP blocks outbound calls too. A voice or imported DNC entry also blocks outbound SMS. An SMS START or an authorized clear re-enables both channels; the last action wins. A clear permits future contact only: it does not revive enrollments that already ended or resend failed messages. Feather also checks every connected voice call for an in-call opt-out, such as "take me off your list". A confident detection adds the contact to the list and sets the disposition to `dnc`; this check cannot be turned off. A campaign's `not_interested` block applies only to that campaign.
 
 ```bash
 curl -X POST https://api.featherhq.com/v1/communication/dnc/entries \
