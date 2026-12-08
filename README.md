@@ -1,13 +1,13 @@
 # Feather Docs
 
-The documentation site for [Feather](https://featherhq.com) — a unified customer experience platform API. Built on [Mintlify](https://mintlify.com).
+The source of the [Feather](https://featherhq.com) developer docs, published at [docs.featherhq.com](https://docs.featherhq.com). Feather is an API for voice AI agents: inbound and outbound calls and outbound campaigns, plus chat, SMS, and email. Built on [Mintlify](https://mintlify.com).
 
 ## Structure
 
 - `docs.json` — site configuration and navigation.
 - `introduction.mdx`, `authentication.mdx`, `quickstart.mdx` — Get Started pages.
-- `concepts/*.mdx` — Core Concepts (assistants, knowledge bases, conversations, channels, memory, workflows, policies, privacy, analytics).
-- `guides/*.mdx` — task-based guides and per-channel guides.
+- `concepts/*.mdx` — Core Concepts (agents, conversations, channels, knowledge bases, memory, policies, analytics, privacy).
+- `guides/*.mdx` — task-based guides: voice and outbound, channels, integrations, evaluations, webhooks, audit log, billing.
 - `api-reference/` — the OpenAPI-driven API reference (see below).
 - `AGENTS.md` — writing conventions and terminology for contributors and AI tools.
 
@@ -21,9 +21,19 @@ The **API Reference** tab is generated from an OpenAPI spec — one interactive 
 
 To refresh after a backend release:
 
-1. Export the spec from the backend (`scripts/export_openapi.py`) and copy it to `api-reference/openapi.source.json`.
-2. Run `python3 scripts/build-docs-openapi.py`.
-3. Review the diff and adjust the `HIDE_*` rules in the script if the backend added new internal tags.
+1. Export the spec fresh from an up-to-date backend `main`. The backend's `openapi/` files are git-ignored, so a local copy can be stale:
+
+   ```bash
+   cd agentic-platform-backend && git checkout main && git pull
+   APP_ENV=test uv run python scripts/export_openapi.py
+   ```
+
+   Check `info.version` in `openapi/openapi.json`, then copy it to `api-reference/openapi.source.json`.
+2. Run `python3 scripts/build-docs-openapi.py`. It prints how many operations it kept and hid.
+3. Check for new internal endpoints the rules miss:
+   - Search the new spec for summaries that contain "Feather staff only" (hidden automatically) and for new tags.
+   - In the backend, run `rg -n "require_internal|require_dashboard_session" src`, including inline `await require_internal(` calls. Add each new staff-only or dashboard-session-only operation to `HIDE_OPERATIONS`.
+4. Review the diff of `api-reference/openapi.json`.
 
 ## Local development
 

@@ -2,7 +2,7 @@
 
 ## About this project
 
-- This is the documentation site for **Feather**, a unified customer experience platform API.
+- This is the documentation site for **Feather**, an API for voice AI agents (inbound and outbound calls, outbound campaigns) that also covers chat, SMS, and email. It is published at `https://docs.featherhq.com`.
 - Built on [Mintlify](https://mintlify.com). Pages are MDX files with YAML frontmatter; configuration lives in `docs.json`.
 - The backend that this documents is `agentic-platform-backend` (internal name "CX Platform API"). Its FastAPI app is the source of truth for the API reference — see the **API Reference** section below for how the spec is regenerated after a release.
 - Use the Mintlify MCP server, `https://mcp.mintlify.com`, to edit content and settings via MCP.
@@ -10,13 +10,20 @@
 
 ## Terminology
 
-- **Assistant** — the AI actor customers build. The API resource is `/v1/assistants`. An assistant bundles an agent (persona + prompt) and an optional workflow as one unit. Prefer "assistant"; do **not** call it an "agent" in prose (the backend renamed `/v1/agents` → `/v1/assistants`). The words `agent` still appear as literal API enum/field values (e.g. workflow node `type: "agent"`, policy point `agent_response`) — keep those verbatim in code/JSON.
-- **Revision** — an immutable version of an assistant's configuration. You activate a revision (`.../revisions/{rev}/activate`); there is no "publish" verb.
+- **Agent** — the AI actor customers build. Write "agent" in prose. The API resource is still `/v1/assistants`, and fields use both `agent_id` and `assistant_id`: keep every literal API name (paths, fields, tags, enum values) verbatim in code and JSON.
+- **Revision** — an immutable version of an agent's configuration. You activate a revision (`.../revisions/{rev}/activate`); there is no "publish" verb.
 - **Conversation** / **session** — a runtime interaction, created via `POST /v1/conversations` (not `/v1/v2/conversations`). Use "conversation".
-- **Channel** — how a conversation reaches the assistant: chat/webchat, SMS, email, voice, or API.
+- **Channel** — how a conversation reaches the agent: voice (phone or browser), SMS, email, chat/webchat, or API.
+- **Campaign** — an outbound cadence of steps. Each **step** names the agent that runs it. An **enrollment** is one contact (lead) in a campaign.
+- **Disposition** — the outcome label of a conversation, from the platform (telephony outcomes) or from the agent's post-call extraction rules.
+- **Post-call extraction** — structured data and dispositions extracted after a conversation, configured per agent revision.
+- **Model tier** — the per-agent quality/speed tier (`low`, `medium`, `high`, `extra_high`). Authors never pick a model directly.
+- **Call line** — one phone or browser call in progress; organizations have a fixed number.
+- **Do-not-contact (DNC)** — the organization's cross-channel block list for voice and SMS.
 - **Knowledge base** (KB) — an indexed document collection. API paths are doubled: `/v1/knowledge-base/knowledge-bases/...`.
-- **End user** — the person the assistant talks to (`end_user_id`). Reserve "user"/"member" for people in the customer's own org (`/v1/identity/members`).
-- **Policy**, **Team**, **Tool**, **Integration**, **Evaluator** — use as named by their API resources.
+- **End user** — the person the agent talks to (`end_user_id`). Reserve "user"/"member" for people in the customer's own org (`/v1/identity/members`).
+- **Organization** — the tenant. Avoid "account" or "workspace" for it.
+- **Policy**, **Tool**, **Integration**, **Evaluator** — use as named by their API resources.
 
 ## Style preferences
 
@@ -26,7 +33,8 @@
 - Bold for UI elements: Click **Settings**
 - Code formatting for file names, commands, paths, and code references
 - Ground every endpoint, field name, and enum value in the current OpenAPI spec (`api-reference/openapi.source.json`) — do not invent request/response shapes
-- Base URL in examples is the sandbox: `https://api-sandbox.featherhq.com`; auth header is `x-api-key: <key>`
+- Base URL in examples is production: `https://api.featherhq.com`; auth header is `x-api-key: <key>`. Mention the sandbox (`https://api-sandbox.featherhq.com`) only in the sandbox notes on the introduction, authentication, and quickstart pages.
+- Write for developers using the API. Do not add dashboard click-through steps; where no API exists (API key creation, billing payments), give at most one sentence that names the dashboard area.
 
 ## API Reference
 
@@ -34,11 +42,16 @@
 - `api-reference/openapi.source.json` is the full upstream spec (source of truth).
 - `api-reference/openapi.json` is the **curated** spec Mintlify renders. Do not edit it by hand — it is generated.
 - `scripts/build-docs-openapi.py` produces the curated spec from the source: it removes operational / vendor-webhook / internal endpoints (Twilio callbacks, SMS inbound/status, health probes, `/_internal/`, etc.) and applies rendering fixes.
-- **To update the API reference after a backend release:** overwrite `openapi.source.json` with the new spec, then run `python3 scripts/build-docs-openapi.py`.
-- To change which endpoints are hidden, edit the `HIDE_*` rules at the top of that script.
+- **To update the API reference after a backend release:** follow the export procedure in `README.md` (export fresh from backend `main`; the backend's `openapi/` files are git-ignored and can be stale), then run `python3 scripts/build-docs-openapi.py`.
+- To change which endpoints are hidden, edit the rules at the top of that script: `HIDE_TAGS`, `HIDE_OPERATIONS`, `HIDE_PATH_FRAGMENTS`, and `HIDE_SUMMARY_MARKERS`. `TAG_ORDER` sets the order of groups in the API tab.
 
 ## Content boundaries
 
-- Document only customer-facing, API-key-callable endpoints. Internal / staff / operational endpoints are stripped from the rendered spec by `scripts/build-docs-openapi.py` (via `HIDE_TAGS`, `HIDE_OPERATIONS`, and the `/_internal/` · `/internal/` · `/twilio/` path fragments). Do not write prose for anything hidden there — e.g. `voice-admin`, `voice-capacity-override`, `platform-config`, `benchmarking-internal`, vendor webhooks, Twilio callbacks, health/readiness probes, and the internal analytics endpoints.
+- Document only customer-facing, API-key-callable endpoints. `scripts/build-docs-openapi.py` strips everything else:
+  - internal and staff tags (`HIDE_TAGS`), paths containing `/_internal/`, `/internal/`, `/twilio/`, or `/admin/`, and any operation whose summary says "Feather staff only";
+  - dashboard-session-only operations (API key create and revoke, onboarding, test chat, billing payments) and staff routes without the marker (`HIDE_OPERATIONS`);
+  - workflows (`workflows` and `workflow-playground` tags and the revision flow-graph routes). Workflows are not part of the public docs.
+  Do not write prose for anything hidden there.
+- Do not document Teams, KB access control or classification, or approvals and handoffs for new conversations: they were removed or are hidden.
 - Public browser-side endpoints (the webchat public loader/session/turn dispatcher, mock public dispatcher) are not part of the API-key surface — describe them conceptually only, don't document them as callable API endpoints.
 - Use the sandbox base URL in examples; never include real API keys, org IDs, or secrets.
