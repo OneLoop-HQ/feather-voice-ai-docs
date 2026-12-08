@@ -39,7 +39,10 @@ HIDE_TAGS = {
 # Operation summaries that mark a route as Feather-staff-only (require_internal).
 # Matched case-insensitively against `summary` only: some descriptions mention
 # staff for routes that are only conditionally restricted and must stay visible.
-HIDE_SUMMARY_MARKERS = ("feather staff only",)
+HIDE_SUMMARY_MARKERS = (
+    "feather staff only",
+    "(dev only)",  # returns 404 in production
+)
 
 # Individual operations to hide, keyed by (METHOD, path).
 HIDE_OPERATIONS = {
@@ -176,8 +179,23 @@ def main() -> int:
         if not any(m.lower() in HTTP_METHODS for m in item):
             del paths[path]
 
-    # Write the tag list in TAG_ORDER (Mintlify orders groups by it), keeping
-    # any upstream tag metadata and only tags still in use.
+    # Mintlify orders the API sidebar groups by the first path that uses each
+    # tag, not by the top-level tag list. Reorder paths by TAG_ORDER (stable
+    # within a tag) so the groups follow it, and write the tag list to match.
+    def tag_rank(tag: str) -> int:
+        return TAG_ORDER.index(tag) if tag in TAG_ORDER else len(TAG_ORDER)
+
+    def path_rank(item: dict) -> tuple:
+        tags = [
+            t for m, op in item.items() if m.lower() in HTTP_METHODS
+            for t in (op.get("tags") or [])
+        ]
+        best = min(tags, key=lambda t: (tag_rank(t), t)) if tags else ""
+        return (tag_rank(best), best)
+
+    spec["paths"] = dict(sorted(paths.items(), key=lambda kv: path_rank(kv[1])))
+
+    # Keep any upstream tag metadata and only tags still in use.
     existing = {t.get("name"): t for t in spec.get("tags", [])}
     ordered = [t for t in TAG_ORDER if t in used_tags]
     ordered += sorted(used_tags - set(TAG_ORDER))
